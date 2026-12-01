@@ -1124,6 +1124,33 @@ namespace AivinDesktop {
       return null;
     }
 
+    static string AppSurfaceUrl(string url) {
+      try {
+        Config cfg = Config.Load(Path.Combine(Path.Combine(Program.Home, "desktop"), "launch.cfg"));
+        if (string.IsNullOrEmpty(cfg.Exe)) return url;
+        StringBuilder line = new StringBuilder();
+        foreach (string a in cfg.Args) {
+          if (a == "remote") break;
+          line.Append(Quote(a)).Append(' ');
+        }
+        line.Append("remote app-window-url ").Append(Quote(url)).Append(" --server ").Append(Quote(CurrentServerUrl()));
+        ProcessStartInfo request = new ProcessStartInfo(cfg.Exe, line.ToString());
+        request.UseShellExecute = false;
+        request.CreateNoWindow = true;
+        request.RedirectStandardOutput = true;
+        request.EnvironmentVariables["AIVIN_REMOTE_HOME"] = Program.Home;
+        using (Process process = Process.Start(request)) {
+          if (!process.WaitForExit(6000)) { process.Kill(); return url; }
+          string output = process.StandardOutput.ReadToEnd().Trim();
+          Uri result;
+          Uri original = new Uri(url);
+          if (process.ExitCode == 0 && Uri.TryCreate(output, UriKind.Absolute, out result)
+              && result.GetLeftPart(UriPartial.Query) == original.GetLeftPart(UriPartial.Query)) return result.AbsoluteUri;
+        }
+      } catch { return url; }
+      return url;
+    }
+
     static void LaunchPlatformApp() {
       string url = PlatformUrl();
       try {
@@ -1137,7 +1164,7 @@ namespace AivinDesktop {
         // Unknown default browsers keep their own profile/session via the normal URL handler.
         if (exe == null && progId.Length == 0) exe = BrowserPath("edge") ?? BrowserPath("chrome");
         if (exe != null) {
-          ProcessStartInfo app = new ProcessStartInfo(exe, "--app=\"" + url + "\" --start-maximized");
+          ProcessStartInfo app = new ProcessStartInfo(exe, "--app=\"" + AppSurfaceUrl(url) + "\" --start-maximized");
           app.UseShellExecute = false;
           IntPtr before = GetForegroundWindow();
           Process.Start(app);

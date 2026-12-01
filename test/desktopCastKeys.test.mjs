@@ -29,6 +29,7 @@ test('danh sách màn hình không gửi ở mọi khung', () => {
 });
 
 test('thu nhỏ hình chạy song song trên nhiều nhân, không qua GDI+', () => {
-  assert.match(body('public static Bitmap Scale'), /ScaleBilinear\(src, scaleBuffer\)/);
-  assert.doesNotMatch(body('public static Bitmap Scale'), /DrawImage/);
+  assert.match(body('public static Bitmap ScaleInto'), /ScaleBilinear\(src, buffer\)/);
+  assert.match(body('public static Bitmap ScaleInto'), /ScaleArea\(src, buffer\)/);
+  assert.doesNotMatch(body('public static Bitmap ScaleInto'), /DrawImage/);
 });

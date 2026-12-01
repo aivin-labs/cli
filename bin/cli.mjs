@@ -1448,6 +1448,14 @@ const remoteFail = (error) => {
 };
 
 remoteCommand
+  .command('app-window-url <url>', { hidden: true })
+  .requiredOption('--server <url>')
+  .action(async (url, opts) => {
+    const { appSurfaceUrl } = await import('./lib/appSurface.mjs');
+    process.stdout.write(await appSurfaceUrl(url, opts.server));
+  });
+
+remoteCommand
   .command('start')
   .description('Pair this computer (first time) and listen for work from your agents in the foreground')
   .option('--dir <path>', 'Folder the agent may work in (default: the folder saved at pairing, else the current folder)')

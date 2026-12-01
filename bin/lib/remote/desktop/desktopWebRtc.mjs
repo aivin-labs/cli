@@ -1,4 +1,5 @@
 import os from 'os';
+import { stillFrameFields } from './desktopCast.mjs';
 /**
  * Desktop Cast WebRTC transport. Có `nonstandard.RTCVideoSource` (02/11/2026): hình đi video track — libwebrtc mã hoá VP8 liên khung, tự
  * chỉnh bitrate theo mạng; âm thanh hệ thống đi `nonstandard.RTCAudioSource` (Opus 48 kHz); kênh `aivin-desktop-frames` chỉ mang gói meta
@@ -16,6 +17,14 @@ const MAX_FILE_CHUNK_BYTES = 256 * 1024;
 /** Kênh riêng cho vị trí chuột: không gửi lại, không giữ thứ tự — mất một gói thì gói sau đè lên, không bắt các thao tác sau xếp hàng chờ như kênh tin cậy. */
 export const POINTER_CHANNEL = 'aivin-desktop-pointer';
 const MAX_POINTER_MESSAGE_BYTES = 512;
+/**
+ * Kênh ảnh nét lúc đứng yên (01/12/2026): tin cậy, giữ thứ tự. Ảnh vài trăm KB qua kênh khung (không gửi lại) mất một mảnh là mất cả
+ * ảnh, mà máy chỉ gửi một lần mỗi đợt yên; mảnh vá (vùng nhỏ đổi trên ảnh nét) phải tới đủ và đúng thứ tự, không thì ảnh nét lệch màn
+ * hình thật. Kênh riêng nên không chặn thao tác / khung khác. FE (kể cả bản cũ) đưa kênh lạ vào bộ xử lý khung chung; người xem cũ không
+ * xin ảnh nét nên kênh này không có gì.
+ */
+export const STILL_CHANNEL = 'aivin-desktop-still';
+const MAX_STILL_BUFFERED_BYTES = 2 * 1024 * 1024;
 
 const MAX_CURSOR_SHAPES = 64;
 /** Thử nối lại khi peer hỏng hẳn (`failed`): dựng peer mới, cùng người xem; hết lượt thì ở lại JPEG. Peer nối được thì đặt lại. */
@@ -97,6 +106,11 @@ export function packDesktopFrame(frame) {
     screenX: frame?.screenX, screenY: frame?.screenY,
     monitor: frame?.monitor, screens: frame?.screens, stats: frame?.stats,
     ...(frame?.secureDesktop ? { secureDesktop: true } : {}),
+    // Trước 01/12/2026 các cờ này bị rơi ở đây: đo bấm -> thấy hình (iseq) và ảnh mở màn chỉ chạy được qua máy chủ.
+    ...(frame?.iseq ? { iseq: frame.iseq, iseq_ms: frame.iseq_ms } : {}),
+    ...(frame?.lead_in ? { lead_in: true } : {}),
+    ...stillFrameFields(frame),
+    ...(frame?.chg ? { chg: true } : {}),
     mime: 'image/jpeg', bytes: image.length,
   }) + '\n');
   return Buffer.concat([meta, image]);
@@ -181,6 +195,7 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
     const inputChannel = pc.createDataChannel(INPUT_CHANNEL, { ordered: true });
     const fileChannel = pc.createDataChannel(FILE_CHANNEL, { ordered: true });
     const pointerChannel = pc.createDataChannel(POINTER_CHANNEL, { ordered: false, maxRetransmits: 0 });
+    const stillChannel = pc.createDataChannel(STILL_CHANNEL, { ordered: true });
     const VideoSource = wrtc?.nonstandard?.RTCVideoSource || wrtc?.default?.nonstandard?.RTCVideoSource;
     const AudioSource = wrtc?.nonstandard?.RTCAudioSource || wrtc?.default?.nonstandard?.RTCAudioSource;
     const MediaStream = wrtc?.MediaStream || wrtc?.default?.MediaStream;
@@ -192,7 +207,7 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
     if (track) stream ? pc.addTrack(track, stream) : pc.addTrack(track);
     if (audioTrack) stream ? pc.addTrack(audioTrack, stream) : pc.addTrack(audioTrack);
     const peer = {
-      pc, channel, inputChannel, fileChannel, pointerChannel, pointerSeq: 0,
+      pc, channel, inputChannel, fileChannel, pointerChannel, stillChannel, skipStillSid: null, pointerSeq: 0,
       track, video: !!track,
       audioTrack, audio: !!audioTrack, audioEnabled: audio !== false,
       sessionId, viewerId, iceServers, videoBitrate, videoCodecs, attempt, retryTimer: null, bweTimer: null, open: false, dropped: 0,
@@ -324,13 +339,20 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
     return false;
   }
 
-  /** JPEG cho người xem chưa có video; người có video chỉ nhận gói meta (không ảnh). */
+  /**
+   * JPEG cho người xem chưa có video; người có video chỉ nhận gói meta (không ảnh). Ảnh nét lúc đứng yên (`still`, kể cả mảnh vá) đi kênh
+   * ảnh nét tới mọi người xem; người xem phủ nó lên hình tới khung `chg` kế tiếp.
+   */
   function push(frame) {
     const packet = packDesktopFrame({ ...frame, seq: ++sequence });
     const metaPacket = packDesktopFrame({ ...frame, image: '', seq: sequence });
     let sent = 0;
     for (const peer of peers.values()) {
       if (!peer.open || peer.channel.readyState !== 'open') continue;
+      if (frame.still) {
+        if (sendStill(peer, frame, packet)) sent++;
+        continue;
+      }
       if (peer.video) {
         try { peer.channel.send(metaPacket); } catch { /* kênh vừa đóng */ }
         continue;
@@ -339,6 +361,25 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
       try { peer.channel.send(packet); sent++; } catch { peer.dropped++; }
     }
     return sent;
+  }
+
+  /**
+   * Ảnh nét chỉ đi kênh ảnh nét (kênh khung không gửi lại: mất mảnh vá là ảnh nét lệch). Kênh chưa mở thì bỏ, người xem ở lại video.
+   * Ảnh nét đầy đủ bỏ được khi kênh còn dồn nhiều (lượt sau gửi lại); đã bỏ ảnh nào thì bỏ luôn mảnh vá / tin kết thúc của ảnh đó.
+   * Mảnh vá và tin kết thúc luôn gửi.
+   */
+  function sendStill(peer, frame, packet) {
+    if (peer.stillChannel?.readyState !== 'open') return false;
+    if (frame.patch || frame.end) {
+      if (peer.skipStillSid === frame.sid) return false;
+    } else if (peer.stillChannel.bufferedAmount > MAX_STILL_BUFFERED_BYTES) {
+      peer.skipStillSid = frame.sid;
+      peer.dropped++;
+      return false;
+    } else {
+      peer.skipStillSid = null;
+    }
+    try { peer.stillChannel.send(packet); return true; } catch { peer.dropped++; return false; }
   }
 
   function sendShape(peer, shape) {
@@ -465,6 +506,7 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
     try { peer.inputChannel?.close(); } catch { /* already closed */ }
     try { peer.fileChannel?.close(); } catch { /* already closed */ }
     try { peer.pointerChannel?.close(); } catch { /* already closed */ }
+    try { peer.stillChannel?.close(); } catch { /* already closed */ }
     try { peer.track?.stop(); } catch { /* already stopped */ }
     try { peer.audioTrack?.stop(); } catch { /* already stopped */ }
     try { peer.pc.close(); } catch { /* already closed */ }

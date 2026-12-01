@@ -253,6 +253,62 @@ test('con trỏ: chỉ gửi cho người xem đã báo tự vẽ, người nố
   device.closeAll();
 });
 
+test('WebRTC push: người có video nhận meta không ảnh qua kênh khung, ảnh nét lúc đứng yên đi kênh tin cậy riêng; cờ iseq / still / chg không rơi (01/12/2026)', async () => {
+  const { STILL_CHANNEL, unpackDesktopFrame } = await import('../bin/lib/remote/desktop/desktopWebRtc.mjs');
+  const { pcs, runtime } = fakeRtcRuntime();
+  const sentFrames = [];
+  const sentStill = [];
+  const VideoSource = class { createTrack() { return { stop() {} }; } onFrame() {} };
+  const device = createDesktopWebRtc({ loadRuntime: async () => ({ ...runtime, nonstandard: { RTCVideoSource: VideoSource } }) });
+  runtime.RTCPeerConnection.prototype.addTrack = () => {};
+  const origin = runtime.RTCPeerConnection.prototype.createDataChannel;
+  runtime.RTCPeerConnection.prototype.createDataChannel = function (label, opts) {
+    const channel = origin.call(this, label, opts);
+    if (label === STILL_CHANNEL) { this.still = channel; channel.opts = opts; channel.bufferedAmount = 0; channel.send = (m) => sentStill.push(m); }
+    else if (label === 'aivin-desktop-frames') { channel.bufferedAmount = 0; channel.send = (m) => sentFrames.push(m); }
+    return channel;
+  };
+  await device.start({ sessionId: 's', viewerId: 'v' });
+  const pc = pcs[0];
+  pc.open();
+  assert.deepEqual(pc.still.opts, { ordered: true }, 'tin cậy (không đặt maxRetransmits), giữ thứ tự cho mảnh vá');
+  const image = Buffer.from('jpeg-bytes').toString('base64');
+  device.push({ sessionId: 's', image, width: 1280, height: 720, chg: true, iseq: 7, iseq_ms: 40 });
+  const meta = unpackDesktopFrame(sentFrames[0]);
+  assert.equal(meta.meta.chg, true);
+  assert.equal(meta.meta.iseq, 7);
+  assert.equal(meta.jpeg.length, 0, 'người có video không nhận ảnh thường');
+  pc.still.readyState = 'open';
+  device.push({ sessionId: 's', image, width: 2560, height: 1440, still: true, sid: 3 });
+  assert.equal(sentStill.length, 1);
+  const still = unpackDesktopFrame(sentStill[0]);
+  assert.equal(still.meta.still, true);
+  assert.equal(still.meta.sid, 3);
+  assert.equal(still.meta.width, 2560);
+  assert.equal(Buffer.from(still.jpeg).toString(), 'jpeg-bytes');
+  device.push({ sessionId: 's', image, width: 32, height: 48, still: true, sid: 3, patch: true, px: 992, py: 496, sw: 2560, sh: 1440 });
+  const patch = unpackDesktopFrame(sentStill[1]).meta;
+  assert.deepEqual([patch.patch, patch.sid, patch.px, patch.py, patch.sw, patch.sh], [true, 3, 992, 496, 2560, 1440], 'mảnh vá giữ đủ toạ độ');
+  // Kênh dồn quá nhiều: bỏ ảnh nét đầy đủ (lượt sau gửi lại) và bỏ luôn mảnh vá của đúng ảnh đó; ảnh mới thì gửi lại bình thường.
+  pc.still.bufferedAmount = 3 * 1024 * 1024;
+  device.push({ sessionId: 's', image, width: 2560, height: 1440, still: true, sid: 4 });
+  pc.still.bufferedAmount = 0;
+  device.push({ sessionId: 's', image, width: 32, height: 48, still: true, sid: 4, patch: true, px: 0, py: 0, sw: 2560, sh: 1440 });
+  assert.equal(sentStill.length, 2, 'ảnh 4 bị bỏ thì mảnh vá của ảnh 4 cũng bỏ');
+  device.push({ sessionId: 's', image, width: 2560, height: 1440, still: true, sid: 5 });
+  assert.equal(sentStill.length, 3);
+  pc.still.bufferedAmount = 3 * 1024 * 1024;
+  device.push({ sessionId: 's', image: '', width: 1920, height: 1080, still: true, sid: 5, end: true });
+  pc.still.bufferedAmount = 0;
+  assert.equal(sentStill.length, 4, 'tin kết thúc ảnh nét luôn gửi, kể cả khi kênh đang dồn');
+  assert.equal(unpackDesktopFrame(sentStill[3]).meta.end, true);
+  const framesBefore = sentFrames.length;
+  pc.still.readyState = 'closed';
+  device.push({ sessionId: 's', image, width: 2560, height: 1440, still: true, sid: 6 });
+  assert.equal(sentFrames.length, framesBefore, 'kênh ảnh nét chưa mở thì bỏ ảnh nét (kênh khung không gửi lại, mất mảnh vá là lệch hình)');
+  device.closeAll();
+});
+
 test('sanitizeCastInput: giữ toạ độ theo tỷ lệ trong khoảng, bỏ giá trị âm / quá lớn', () => {
   assert.deepEqual(sanitizeCastInput({ action: 'move', x: 1, y: 2, rx: 32768, ry: 65535 }), { action: 'move', x: 1, y: 2, rx: 32768, ry: 65535 });
   assert.deepEqual(sanitizeCastInput({ action: 'move', x: 1, y: 2, rx: -1, ry: 5 }), { action: 'move', x: 1, y: 2 });
@@ -430,6 +486,45 @@ test('bộ quay: thao tác (trừ di chuột / clipboard) đánh thức vòng qu
   assert.match(DESKTOP_CAST_CSHARP, /if \(inputWake\.WaitOne\(\(int\)sleepMs\)\)/);
   assert.match(DESKTOP_CAST_CSHARP, /if \(leadInWidth > 0\) SendLeadIn\(encodeBmp, nowMs\);/);
   assert.match(DESKTOP_CAST_CSHARP, /leadInWidth = 0;\s+Bitmap leadBmp/);
+});
+
+test('castStillImageConfig: ảnh nét lúc đứng yên từ thông số máy chủ, thiếu thì không đổi, 0 = tắt (01/12/2026)', async () => {
+  const { castStillImageConfig } = await import('../bin/lib/remote/desktop/desktopCast.mjs');
+  assert.deepEqual(castStillImageConfig({ still_image_width: 2560, still_image_quality: 88, still_image_after_ms: 500 }), { still_image_width: 2560, still_image_quality: 88, still_image_after_ms: 500 });
+  assert.deepEqual(castStillImageConfig({ still_image_width: 1920 }), { still_image_width: 1920, still_image_quality: 85, still_image_after_ms: 700 });
+  assert.deepEqual(castStillImageConfig({ still_image_width: 0 }), { still_image_width: 0, still_image_quality: 85, still_image_after_ms: 700 });
+  assert.equal(castStillImageConfig({ max_width: 1920 }), null);
+  assert.equal(castStillImageConfig({ still_image_width: 320 }), null);
+  assert.equal(castStillImageConfig({ still_image_width: 1920, still_image_quality: 99 }), null);
+  assert.equal(castStillImageConfig({ still_image_width: 1920, still_image_after_ms: 10 }), null);
+  assert.equal(castStillImageConfig(undefined), null);
+});
+
+test('bộ quay: ảnh nét lúc đứng yên gửi một lần mỗi đợt yên, khung đổi thật mang chg, thu nhỏ mạnh dùng trung bình vùng (01/12/2026)', async () => {
+  const { DESKTOP_CAST_CSHARP } = await import('../bin/lib/remote/desktop/desktopCastSource.mjs');
+  assert.match(DESKTOP_CAST_CSHARP, /else if \(rawEnabled && !stillSent && stillImageWidth > 0 && lastSendMs > 0 && nowMs - lastRealChangeMs >= stillImageAfterMs\)/);
+  assert.match(DESKTOP_CAST_CSHARP, /if \(realChange\) ReleaseStill\(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending\);/);
+  assert.match(DESKTOP_CAST_CSHARP, /msg\["still"\] = true;/);
+  assert.match(DESKTOP_CAST_CSHARP, /if \(frameChanged\) frameMsg\["chg"\] = true;/);
+  assert.match(DESKTOP_CAST_CSHARP, /<= AREA_SCALE_MAX_RATIO\) ScaleArea\(src, buffer\);/);
+});
+
+test('bộ quay: đổi nhỏ lúc ảnh nét đang phủ đi bằng mảnh vá, không bỏ ảnh nét; vá quá ngân sách thì bỏ (01/12/2026)', async () => {
+  const { DESKTOP_CAST_CSHARP } = await import('../bin/lib/remote/desktop/desktopCastSource.mjs');
+  assert.match(DESKTOP_CAST_CSHARP, /if \(sendChange && stillSent && !refresh && !cursorMoved && IsSmallPatch\(stillRef\.Dirty\(source\.Frame\), source\.Frame\)\)/);
+  assert.match(DESKTOP_CAST_CSHARP, /if \(IsSmallPatch\(dirty, source\.Frame\) && patchWindowBytes < STILL_PATCH_BUDGET_BYTES\)/);
+  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Refresh\(source\.Frame, dirty\.Top, dirty\.Bottom\);/);
+  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Take\(frame, \+\+stillIdSeq\);/);
+  assert.match(DESKTOP_CAST_CSHARP, /msg\["patch"\] = true;/);
+  assert.match(DESKTOP_CAST_CSHARP, /if \(stillSent && stillRef\.Active\) \{\s+var msg = StillMsg\(currentImageWidth, currentImageHeight, nowMs\);\s+msg\["end"\] = true;/);
+});
+
+test('stillFrameFields: cờ ảnh nét + mảnh vá đi qua bộ đọc tiến trình quay, khung thường không có gì (01/12/2026)', async () => {
+  const { stillFrameFields } = await import('../bin/lib/remote/desktop/desktopCast.mjs');
+  assert.deepEqual(stillFrameFields({ width: 1 }), {});
+  assert.deepEqual(stillFrameFields({ still: true, sid: 2 }), { still: true, sid: 2 });
+  assert.deepEqual(stillFrameFields({ still: true, sid: 2, patch: true, px: 16, py: 32, sw: 2560, sh: 1440 }), { still: true, sid: 2, patch: true, px: 16, py: 32, sw: 2560, sh: 1440 });
+  assert.deepEqual(stillFrameFields({ still: true, sid: 2, end: true }), { still: true, sid: 2, end: true });
 });
 
 test('preferVideoCodecs: xếp codec theo thứ tự máy chủ gửi, giữ codec khác phía sau, sai / thiếu thì giữ nguyên (12/11/2026)', async () => {

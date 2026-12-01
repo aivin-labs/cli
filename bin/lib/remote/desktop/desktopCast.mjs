@@ -123,6 +123,34 @@ export function castLeadInConfig(leadIn) {
   return { lead_in_width: width, lead_in_quality: quality };
 }
 
+/**
+ * Lệnh ảnh nét lúc đứng yên cho tiến trình quay từ thông số máy chủ gửi (`still_image_width` / `_quality` / `_after_ms`, 01/12/2026).
+ * Thiếu `still_image_width` (máy chủ / người xem cũ) → `null`, không đổi gì; 0 = tắt. Tiến trình quay tự kẹp lần nữa.
+ */
+export function castStillImageConfig(src) {
+  if (src?.still_image_width === undefined || src?.still_image_width === null) return null;
+  const width = Number(src.still_image_width);
+  const quality = Number(src.still_image_quality ?? 85);
+  const afterMs = Number(src.still_image_after_ms ?? 700);
+  if (!Number.isInteger(width) || (width !== 0 && (width < 640 || width > 3840))) return null;
+  if (!Number.isInteger(quality) || quality < 10 || quality > 95 || !Number.isInteger(afterMs) || afterMs < 100 || afterMs > 30000) return null;
+  return { still_image_width: width, still_image_quality: quality, still_image_after_ms: afterMs };
+}
+
+/**
+ * Cờ ảnh nét của một khung (01/12/2026): `still` + `sid` (số ảnh nét); mảnh vá thêm `patch`, `px`/`py` (góc trong ảnh nét), `sw`/`sh`
+ * (cỡ ảnh nét); `end` = màn hình đã đổi thật, bỏ ảnh nét (không ảnh). Dùng chung cho bộ đọc tiến trình quay và gói gửi qua kênh WebRTC để
+ * không rơi trường nào ở giữa.
+ */
+export function stillFrameFields(msg) {
+  if (!msg?.still) return {};
+  const out = { still: true };
+  if (Number.isInteger(msg.sid)) out.sid = msg.sid;
+  if (msg.patch) Object.assign(out, { patch: true, px: msg.px, py: msg.py, sw: msg.sw, sh: msg.sh });
+  if (msg.end) out.end = true;
+  return out;
+}
+
 export function isDesktopCastSupported(platform = process.platform) {
   return platform === 'win32';
 }
@@ -259,6 +287,8 @@ export function createDesktopCastManager({ dir = CAST_DIR, spawnImpl = spawn } =
           stats: msg.stats,
           ...(msg.secureDesktop ? { secureDesktop: true } : {}),
           ...(msg.lead_in ? { lead_in: true } : {}),
+          ...stillFrameFields(msg),
+          ...(msg.chg ? { chg: true } : {}),
           ...(msg.iseq ? { iseq: msg.iseq, iseq_ms: msg.iseq_ms } : {}),
         });
       } else if (msg.t === 'meta') {
@@ -276,6 +306,7 @@ export function createDesktopCastManager({ dir = CAST_DIR, spawnImpl = spawn } =
           ts: msg.ts,
           stats: msg.stats,
           ...(msg.secureDesktop ? { secureDesktop: true } : {}),
+          ...(msg.chg ? { chg: true } : {}),
           ...(msg.iseq ? { iseq: msg.iseq, iseq_ms: msg.iseq_ms } : {}),
         });
       } else if (msg.t === 'cursor') {

@@ -17,6 +17,9 @@ export const REMOTE_OUTBOX_FILE = path.join(REMOTE_CONFIG_DIR, 'remote-outbox.js
 /** Sổ chống làm trùng theo `idem_key` (mỗi dòng một sự kiện bắt đầu / xong) — xem idempotency.mjs. */
 export const REMOTE_IDEM_FILE = path.join(REMOTE_CONFIG_DIR, 'remote-idem.jsonl');
 
+/** Fragment parameter consumed by the web app when AIVIN Bot launches an app window. */
+export const APP_WINDOW_PARAM = 'aivin_app_window';
+
 /** Namespace socket.io phía BE (DeviceGateway). */
 export const DEVICE_NAMESPACE = '/device';
 /**

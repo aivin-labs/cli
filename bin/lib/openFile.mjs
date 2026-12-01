@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import axios from 'axios';
 import { createHash } from 'crypto';
+import { appSurfaceUrl } from './appSurface.mjs';
 import { fetchWebUrl } from './context.mjs';
 import { defaultWebUrl } from './servers.mjs';
 import { startPreviewServer } from './localPreview.mjs';
@@ -206,9 +207,10 @@ function spawnDirect(cmd, url) {
   child.unref();
 }
 
-function openInWindow(url) {
+async function openInWindow(url, serverUrl) {
   const cmd = appWindowCommand(url);
   if (!cmd) return openBrowser(url);
+  if (serverUrl) cmd.args[1] = `--app=${await appSurfaceUrl(url, serverUrl)}`;
   if (process.platform !== 'win32') return spawnDirect(cmd, url);
   const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_MAXIMIZE_SCRIPT], {
     detached: true, stdio: 'ignore', windowsHide: true,
@@ -218,8 +220,8 @@ function openInWindow(url) {
   child.unref();
 }
 
-function showUrl(url, mode) {
-  if (mode === OpenDisplay.WINDOW) openInWindow(url);
+async function showUrl(url, mode, serverUrl) {
+  if (mode === OpenDisplay.WINDOW) await openInWindow(url, serverUrl);
   else if (mode === OpenDisplay.TAB) openBrowser(url);
 }
 
@@ -290,14 +292,14 @@ export async function openLocalFile(filePath, { workspace, folder, replace, disp
   try { writeOpenIndex(index, indexFile); } catch { /* chỉ mất lần dùng lại sau */ }
 
   const url = driveOpenUrl(await resolveWebUrl(serverUrl), { fileId, workspaceId });
-  showUrl(url, displayMode);
+  await showUrl(url, displayMode, serverUrl);
   return { url, fileId, workspaceId, ...(folderId ? { folderId } : {}), reused: !!reusedId, name: local.name };
 }
 
 const isAuthRejected = (error) => (error?.cause?.response?.status ?? error?.response?.status) === 401;
 
 /** Nút đăng nhập trên trang xem: đăng nhập qua trình duyệt, lưu khoá, tải tệp lên Drive, trả link trình soạn để chính cửa sổ đó chuyển sang. */
-async function loginAndUpload(filePath, workspace) {
+async function loginAndUpload(filePath, workspace, appWindow) {
   const serverUrl = missionServerUrl();
   if (!process.env.AIVIN_WEB_URL) process.env.AIVIN_WEB_URL = await resolveWebUrl(serverUrl);
   // Trang xem mở từ "Mở bằng AIVIN Bot": người dùng đang ở app desktop, không phải terminal.
@@ -305,7 +307,7 @@ async function loginAndUpload(filePath, workspace) {
   saveGlobalApiKey(apiKey, serverUrl, await tryFetchWhoami(serverUrl, apiKey));
   process.env.API_KEY = apiKey;
   const { url } = await openLocalFile(filePath, { workspace, display: OpenDisplay.NONE });
-  return url;
+  return appWindow ? appSurfaceUrl(url, serverUrl) : url;
 }
 
 let activePreviews = 0;
@@ -313,14 +315,15 @@ let activePreviews = 0;
 /** Chưa đăng nhập: trang chỉ-xem tại máy. Tiến trình sống tới khi mọi trang đã đóng. */
 async function openViewOnly(filePath, { workspace, display: mode = OpenDisplay.WINDOW }) {
   const abs = readLocalFile(filePath).abs;
+  const appWindow = mode === OpenDisplay.WINDOW && !!appWindowCommand('about:blank');
   activePreviews++;
   const { url } = await startPreviewServer({
     filePath: abs,
     serverUrl: missionServerUrl(),
-    onLogin: () => loginAndUpload(abs, workspace),
+    onLogin: () => loginAndUpload(abs, workspace, appWindow),
     onClosed: () => { if (--activePreviews === 0) process.exit(process.exitCode ?? 0); },
   });
-  showUrl(url, mode);
+  await showUrl(url, mode);
   return { url, name: path.basename(abs), viewOnly: true };
 }
 

@@ -97,6 +97,7 @@ test('biên dịch được Aivin.exe (Windows): tên + hãng hiện ở Task Ma
   const info = execFileSync('powershell.exe', ['-NoProfile', '-Command', `$v = (Get-Item '${exe}').VersionInfo; "$($v.FileDescription)|$($v.CompanyName)"`], { encoding: 'utf8' }).trim();
   assert.equal(info, 'AIVIN Bot|Aivin Labs');
   assert.equal(ensureLauncher({ exe, home: path.join(dir, 'home'), dir: path.join(dir, 'build') }).built, false, 'mã không đổi → không biên dịch lại');
+
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

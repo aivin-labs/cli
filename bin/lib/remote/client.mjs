@@ -50,7 +50,7 @@ import { remoteDebuggingPage } from './dailyBrowser.mjs';
 import { HOME_BASE, SHARED_DIR, createMultiUserHost, isMultiUserMode } from './multiUser.mjs';
 import { LICENSE_RENEW_EVENT, createLicenseRenewHandler } from './orgComputerLicense.mjs';
 import { createAutoUpdater } from './autoUpdate.mjs';
-import { castLeadInConfig, createDesktopCastManager } from './desktop/desktopCast.mjs';
+import { castLeadInConfig, castStillImageConfig, createDesktopCastManager } from './desktop/desktopCast.mjs';
 import { createDesktopWebRtcWorker } from './desktop/webrtcWorker.mjs';
 import { CastInputRejection, createCastInputGate } from './desktop/castInput.mjs';
 import { createCastFileDrop, createDropBatches, FileDropReason, revealInExplorer } from './desktop/castFileDrop.mjs';
@@ -682,7 +682,8 @@ export async function startRemoteClient(options = {}) {
         desktopWebRtc.push(frame);
         // Còn người xem chưa có kênh WebRTC (đang nối / runtime native không có) → JPEG qua máy chủ; BE chỉ chuyển cho những người đó.
         // Binary thay base64: nhẹ hơn khoảng một phần ba; JPEG đã nén nên không nén thêm.
-        if (desktopWebRtc.needsFallback() && socket.connected) {
+        // Ảnh nét lúc đứng yên chỉ đi kênh WebRTC: qua máy chủ thì nặng (tới ~1 MB) mà người xem đó đã có JPEG thường.
+        if (!frame.still && desktopWebRtc.needsFallback() && socket.connected) {
           socket.volatile.compress(false).emit(DeviceEvent.DESKTOP_CAST_FRAME, { ...frame, image: Buffer.from(frame.image, 'base64') });
         }
         syncCastJpeg();
@@ -1505,6 +1506,9 @@ export async function startRemoteClient(options = {}) {
     // Ảnh mở màn (BE chỉ gửi khi người xem mở lại trên mạng đã biết là tốt): một ảnh JPEG nét trong lúc video còn khởi động.
     const leadIn = castLeadInConfig(payload?.lead_in);
     if (leadIn) desktopCast.config(leadIn);
+    // Ảnh nét lúc đứng yên (01/12/2026): người xem mới xin thì máy chủ mới gửi thông số.
+    const stillImage = castStillImageConfig(payload);
+    if (stillImage) desktopCast.config(stillImage);
     const webRtcStarted = payload?.transport === 'webrtc'
       ? await desktopWebRtc.start({ sessionId, viewerId, iceServers: payload?.ice_servers || [], videoBitrate: payload?.video_bitrate || null, videoCodecs: Array.isArray(payload?.video_codecs) ? payload.video_codecs : null, audio: payload?.audio !== false }).catch(() => false)
       : false;
@@ -1538,7 +1542,7 @@ export async function startRemoteClient(options = {}) {
   socket.on(DeviceEvent.DESKTOP_CAST_CONFIG, guarded(DeviceEvent.DESKTOP_CAST_CONFIG, (payload) => {
     if (payload?.session_id && payload.session_id !== desktopCast.sessionId()) return;
     const { max_fps, max_width, quality, monitor, audio } = payload || {};
-    desktopCast.config({ max_fps, max_width, quality, monitor, ...(typeof audio === 'boolean' ? { audio } : {}) });
+    desktopCast.config({ max_fps, max_width, quality, monitor, ...(typeof audio === 'boolean' ? { audio } : {}), ...(castStillImageConfig(payload) || {}) });
     if (typeof audio === 'boolean') desktopWebRtc.setAudio(audio);
   }));
   socket.on(DeviceEvent.DESKTOP_CAST_TAKEOVER, guarded(DeviceEvent.DESKTOP_CAST_TAKEOVER, (payload) => {
