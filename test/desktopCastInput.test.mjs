@@ -157,6 +157,17 @@ test('withVideoBitrate: thêm vào fmtp của VP8, không đụng codec khác, t
   assert.equal(withVideoBitrate(noFmtp, {}), noFmtp);
 });
 
+test('withVideoBitrate: chế độ tiết kiệm (cap_all_codecs) ghi thêm trần cho AV1, VP8 giữ đủ ba số', async () => {
+  const { withVideoBitrate } = await import('../bin/lib/remote/desktop/desktopWebRtc.mjs');
+  const bitrate = { start_kbps: 650, min_kbps: 300, max_kbps: 900, cap_all_codecs: true };
+  const sdp = ['a=rtpmap:96 VP8/90000', 'a=rtpmap:45 AV1/90000', 'a=fmtp:45 profile=0', 'a=rtpmap:46 rtx/90000', 'a=rtpmap:102 H264/90000', ''].join('\r\n');
+  assert.deepEqual(withVideoBitrate(sdp, bitrate).split('\r\n'), [
+    'a=rtpmap:96 VP8/90000', 'a=fmtp:96 x-google-start-bitrate=650;x-google-min-bitrate=300;x-google-max-bitrate=900',
+    'a=rtpmap:45 AV1/90000', 'a=fmtp:45 profile=0;x-google-max-bitrate=900', 'a=rtpmap:46 rtx/90000', 'a=rtpmap:102 H264/90000', '',
+  ]);
+  assert.ok(withVideoBitrate(sdp, { ...bitrate, cap_all_codecs: false }).includes('a=fmtp:45 profile=0\r\n'), 'không có cờ thì AV1 giữ nguyên');
+});
+
 function fakeRtcRuntime() {
   const pcs = [];
   class RTCPeerConnection {
@@ -373,7 +384,7 @@ test('WebRTC âm thanh: gắn RTCAudioSource track, đẩy khúc 10 ms và tắt
   });
   await device.start({ sessionId: 's', viewerId: 'v' });
   assert.equal(addedTracks.length, 2);
-  assert.equal(addedTracks[0].stream, addedTracks[1].stream, 'video và audio chung một MediaStream');
+  assert.deepEqual(addedTracks.map((a) => a.stream.tracks), [[addedTracks[0].track], [addedTracks[1].track]], 'hình và tiếng khác MediaStream để trình duyệt không giữ hình chờ tiếng');
   assert.equal(device.hasAudio(), true);
   assert.equal(device.needsAudio(), false, 'chưa mở kết nối thì chưa cần thu âm');
   pcs[0].open();

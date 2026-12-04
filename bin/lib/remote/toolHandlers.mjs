@@ -842,7 +842,7 @@ export function buildTools(env) {
         description: 'Branch and changed files of a git repository.', input_schema: schema({ path: str('repository folder, default the root') }) },
       { name: 'git.diff', group: ToolGroup.GIT, read_only: true, handler: (a, c, e) => git(['diff', ...(a.staged ? ['--staged'] : []), '--stat', '--patch', '--no-color', ...(a.file ? ['--', String(a.file)] : [])], a, c, e),
         description: 'Uncommitted changes (patch) of a repository or one file.', input_schema: schema({ path: str('repository folder'), file: str('limit to one file'), staged: bool('show staged changes') }) },
-      { name: 'git.log', group: ToolGroup.GIT, read_only: true, handler: (a, c, e) => git(['log', `-${Math.min(Number(a.limit) || 20, 200)}`, '--pretty=format:%h %ad %an %s', '--date=short'], a, c, e),
+      { name: 'git.log', group: ToolGroup.GIT, read_only: true, handler: (a, c, e) => git(['log', `-${Math.min(Number(a.limit) || 20, 200)}`, '--pretty=format:%h%x09%ad%x09%an%x09%s', '--date=short'], a, c, e),
         description: 'Recent commits of a repository.', input_schema: schema({ path: str('repository folder'), limit: num('default 20') }) },
     );
   }

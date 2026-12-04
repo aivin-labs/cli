@@ -47,10 +47,6 @@ export function outgoingBitrateKbps(report) {
 }
 
 /**
- * Ghi băng thông video vào SDP answer (bên gửi đọc từ đây): mặc định libwebrtc trần ~2,5 Mbps, cuộn trang chữ 1440x810 chỉ còn ~7,5 khung/giây
- * (đo 03/11/2026). `{ start_kbps, min_kbps, max_kbps }` do BE gửi (`config/device_agent.json`); thiếu thì giữ nguyên SDP.
- */
-/**
  * Xếp codec hình trong offer theo `codecs` máy chủ gửi (vd `['AV1', 'VP8']`): người xem chọn codec đầu tiên trong danh sách mà nó giải mã được,
  * không được thì rơi về codec sau (Safari đời cũ không có AV1 → VP8). Đo 12/11/2026 (Chromium, đường giới hạn): AV1 cần khoảng nửa băng
  * thông VP8 ở cùng số khung/giây, đường 1 Mbps nét ở giây 3 thay vì 14; VP9 ở chế độ màn hình bị libwebrtc giới hạn 5 khung/giây nên không dùng.
@@ -77,22 +73,31 @@ export function preferVideoCodecs(sdp, codecs) {
   }).join(eol);
 }
 
+/**
+ * Ghi băng thông video vào SDP answer (bên gửi đọc từ đây): mặc định libwebrtc trần ~2,5 Mbps, cuộn trang chữ 1440x810 chỉ còn ~7,5 khung/giây
+ * (đo 03/11/2026). `{ start_kbps, min_kbps, max_kbps }` do BE gửi (`config/device_agent.json`); thiếu thì giữ nguyên SDP.
+ * Ba số này ghi cho VP8. `cap_all_codecs` (chế độ tiết kiệm mạng): AV1 chỉ ghi thêm TRẦN. Đo 01/12/2026, 960x540, hình đổi liên tục, cấu
+ * hình trần 900: AV1 không ghi gì gửi ~2000 kbps, ghi trần còn ~1170; ghi cả start / min cho AV1 không hơn, `b=AS` làm lúc lâu mới nét.
+ * Chế độ thường để AV1 tự chỉnh (đo cùng ngày: ghi trần không cho kết quả tốt hơn ổn định).
+ */
 export function withVideoBitrate(sdp, bitrate) {
   const params = [['x-google-start-bitrate', bitrate?.start_kbps], ['x-google-min-bitrate', bitrate?.min_kbps], ['x-google-max-bitrate', bitrate?.max_kbps]]
     .filter(([, v]) => Number.isFinite(v) && v > 0)
     .map(([k, v]) => `${k}=${Math.round(v)}`)
     .join(';');
   if (!params || typeof sdp !== 'string') return sdp;
+  const cap = bitrate.cap_all_codecs === true && bitrate.max_kbps > 0 ? `x-google-max-bitrate=${Math.round(bitrate.max_kbps)}` : '';
   const eol = sdp.includes('\r\n') ? '\r\n' : '\n';
   const lines = sdp.split(eol);
   const out = [];
   for (const line of lines) {
-    const vp8 = line.match(/^a=rtpmap:(\d+) VP8\/90000/i);
+    const codec = line.match(/^a=rtpmap:(\d+) (VP8|AV1)\/90000/i);
     out.push(line);
-    if (!vp8) continue;
-    const fmtp = lines.findIndex(l => l.startsWith(`a=fmtp:${vp8[1]} `));
-    if (fmtp < 0) out.push(`a=fmtp:${vp8[1]} ${params}`);
-    else lines[fmtp] = `${lines[fmtp]};${params}`;
+    const added = !codec ? '' : codec[2].toUpperCase() === 'VP8' ? params : cap;
+    if (!added) continue;
+    const fmtp = lines.findIndex(l => l.startsWith(`a=fmtp:${codec[1]} `));
+    if (fmtp < 0) out.push(`a=fmtp:${codec[1]} ${added}`);
+    else lines[fmtp] = `${lines[fmtp]};${added}`;
   }
   return out.join(eol);
 }
@@ -203,9 +208,9 @@ export function createDesktopWebRtc({ emitSignal = () => {}, emitStatus = () => 
     if (AudioSource && !audioSource) audioSource = new AudioSource();
     const track = videoSource ? videoSource.createTrack() : null;
     const audioTrack = audioSource && audio !== false ? audioSource.createTrack() : null;
-    const stream = MediaStream && (track || audioTrack) ? new MediaStream([track, audioTrack].filter(Boolean)) : null;
-    if (track) stream ? pc.addTrack(track, stream) : pc.addTrack(track);
-    if (audioTrack) stream ? pc.addTrack(audioTrack, stream) : pc.addTrack(audioTrack);
+    // Hình và tiếng mỗi thứ một MediaStream: chung một luồng thì trình duyệt giữ hình lại để khớp với tiếng. Đo 01/12/2026 (Chrome thật,
+    // cùng máy, 3 lượt): khung hiện ra p50 43–50 ms, p95 68–84 ms khi chung; tách ra 34 ms / 52 ms, bằng lúc không có tiếng.
+    for (const media of [track, audioTrack]) if (media) MediaStream ? pc.addTrack(media, new MediaStream([media])) : pc.addTrack(media);
     const peer = {
       pc, channel, inputChannel, fileChannel, pointerChannel, stillChannel, skipStillSid: null, pointerSeq: 0,
       track, video: !!track,

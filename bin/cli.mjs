@@ -69,7 +69,7 @@ import { DESKTOP_WEBRTC_WORKER_ARG, runDesktopWebRtcWorker } from './lib/remote/
 import { DemoScope, UiResult, showMascotDemo, showMascotUi } from './lib/remote/mascot/ui.mjs';
 import { desktopAppStatus, installDesktopApp, uninstallDesktopApp } from './lib/remote/autoStart.mjs';
 import { OpenDisplay, openFile, openText, suggestDestinations } from './lib/openFile.mjs';
-import { handoffCreateDoc, handoffEditDoc } from './lib/docHandoff.mjs';
+import { handoffCreateDoc, handoffEditDoc, docJobStatus, docJobWait, docJobAnswer, docJobExport } from './lib/docHandoff.mjs';
 import { OPEN_WITH_EXTENSIONS, SAFE_DEFAULT_EXTENSIONS, defaultAssociationsXml, openDefaultAppsSettings } from './lib/remote/desktop/fileAssociation.mjs';
 import { showOSNotification } from './lib/remote/notify.mjs';
 import { createMeetingManager, requestMeeting } from './lib/remote/meeting/index.mjs';
@@ -81,6 +81,7 @@ import {
   projectStoreSearchCmd,
   projectStoreSetCmd,
 } from './lib/projectStore.mjs';
+import { projectBrainSearchCmd } from './lib/projectBrainSearch.mjs';
 import { projectFileSearchCmd } from './lib/projectFileSearch.mjs';
 import { DEFAULT_CHAT_HOTKEYS, DEFAULT_HOTKEYS, hotkeyCandidates, parseHotkey, probeHotkey } from './lib/remote/mascot/hotkey.mjs';
 import { RESTART_EXIT_CODE, UPDATE_ROLLED_BACK, UpdateStatus, cleanupRetired, downloadRoot, installUpdate, isStandaloneBinary, saveUpdateSettings } from './lib/selfUpdate.mjs';
@@ -1277,11 +1278,13 @@ docCommand
   .option('--grounding-file <path>', 'UTF-8 file containing verified project facts handed off to AIVIN')
   .option('--material <path>', 'Attach a source material file (repeatable)', (v, prev) => [...prev, v], [])
   .option('--lang <lang>', 'Preferred document language (e.g. vi, en)')
+  .option('--interactive', 'Let AIVIN pause and ask clarifying questions (job status needs_input) instead of guessing missing facts; follow with `aivin doc wait` / `aivin doc answer` (docx and md only)')
   .option('--json', 'Output result as JSON')
   .option('--print', 'Print only the AIVIN Drive URL')
   .action(async (options) => {
     try {
       const res = await handoffCreateDoc({
+        interactive: !!options.interactive,
         prompt: options.prompt,
         name: options.name,
         extension: options.ext,
@@ -1339,6 +1342,128 @@ docCommand
       } else {
         console.log(chalk.green(`✅ Editing on AIVIN Drive (${res.status}) → ${res.url}`));
       }
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exitCode = 1;
+    }
+  });
+
+const DOC_JOB_EXIT_FAILED = 2;
+const DOC_JOB_EXIT_NEEDS_INPUT = 3;
+const DOC_JOB_EXIT_TIMED_OUT = 4;
+
+function printDocJob(job, options) {
+  if (options.json) {
+    console.log(JSON.stringify(job));
+    return;
+  }
+  const head = `${job.status}${job.kind ? ` (${job.kind})` : ''} · ${job.name || job.file_id}`;
+  if (job.status === 'failed') console.log(chalk.red(`❌ ${head} — ${job.error || 'unknown error'}`));
+  else if (job.status === 'ready') console.log(chalk.green(`✅ ${head}`));
+  else if (job.status === 'needs_input') console.log(chalk.yellow(`❓ ${head} — AIVIN is waiting for your answers`));
+  else console.log(chalk.cyan(`⏳ ${head}`));
+  (job.questions || []).forEach((q, i) => {
+    const panel = (job.hil_questions || [])[i];
+    const options_ = (panel?.options || []).map((o) => o.label).filter(Boolean);
+    const def = panel?.options?.[panel.default_index]?.label;
+    console.log(`  ${i}. ${q}${options_.length ? chalk.gray(`  [${options_.join(' | ')}]`) : ''}${def ? chalk.gray(`  (default: ${def})`) : ''}`);
+  });
+  const r = job.report;
+  if (r) {
+    const section = (title, list) => { if (list?.length) { console.log(chalk.bold(`  ${title}`)); list.forEach((x) => console.log(`   - ${x}`)); } };
+    section('Missing facts (please supply)', r.missing_info);
+    section('Assumptions AIVIN made', r.assumptions_made);
+    section('Left blank on purpose', r.left_blank);
+    section('Legal conflicts', r.legal_conflicts);
+    section('Run notes', r.run_notes);
+  }
+}
+
+function jobExitCode(job) {
+  if (job.status === 'failed') return DOC_JOB_EXIT_FAILED;
+  if (job.status === 'needs_input') return DOC_JOB_EXIT_NEEDS_INPUT;
+  if (job.timedOut) return DOC_JOB_EXIT_TIMED_OUT;
+  return 0;
+}
+
+docCommand
+  .command('status <fileId>')
+  .description('Show the state of a document handoff job: queued | running | needs_input | ready | failed, plus pending questions and the quality report')
+  .option('-w, --workspace <id>', 'Workspace ID containing the file (default: personal workspace)')
+  .option('--json', 'Output result as JSON')
+  .action(async (fileId, options) => {
+    try {
+      const job = await docJobStatus({ fileId, workspace: options.workspace });
+      printDocJob(job, options);
+      process.exitCode = jobExitCode(job);
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exitCode = 1;
+    }
+  });
+
+docCommand
+  .command('wait <fileId>')
+  .description('Wait until the job is ready, failed or needs your answers. Exit code: 0 ready, 2 failed, 3 needs_input, 4 timed out (job keeps running)')
+  .option('-w, --workspace <id>', 'Workspace ID containing the file (default: personal workspace)')
+  .option('--timeout <sec>', 'Give up waiting after N seconds', '900')
+  .option('--interval <sec>', 'Polling interval in seconds', '5')
+  .option('--json', 'Output the final state as JSON')
+  .action(async (fileId, options) => {
+    try {
+      let last = '';
+      const job = await docJobWait({
+        fileId,
+        workspace: options.workspace,
+        timeoutSec: Number(options.timeout),
+        intervalSec: Number(options.interval),
+        onTick: (j) => {
+          if (options.json || j.status === last) return;
+          last = j.status;
+          console.error(chalk.gray(`… ${j.status}`));
+        },
+      });
+      printDocJob(job, options);
+      process.exitCode = jobExitCode(job);
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exitCode = 1;
+    }
+  });
+
+docCommand
+  .command('answer <fileId>')
+  .description('Answer the clarifying questions of a needs_input job (AIVIN then continues in the background). No --answer = use AIVIN\'s default for every question')
+  .option('-w, --workspace <id>', 'Workspace ID containing the file (default: personal workspace)')
+  .option('-a, --answer <index=text>', 'Answer for question <index> (0-based, repeatable), e.g. -a "0=Minh An Co." -a "1=12 months"', (v, prev) => [...prev, v], [])
+  .option('--note <text>', 'Free-form extra instruction passed along with the answers')
+  .option('--json', 'Output result as JSON')
+  .action(async (fileId, options) => {
+    try {
+      const answers = options.answer.map((raw) => {
+        const eq = raw.indexOf('=');
+        if (eq < 1) throw new Error(`Invalid --answer "${raw}": use <index>=<text>, e.g. 0=Minh An Co.`);
+        return { id: raw.slice(0, eq).trim(), answer: raw.slice(eq + 1).trim() };
+      });
+      const job = await docJobAnswer({ fileId, workspace: options.workspace, answers, note: options.note });
+      printDocJob(job, options);
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exitCode = 1;
+    }
+  });
+
+docCommand
+  .command('export <fileId>')
+  .description('Download the document produced by AIVIN to this computer (docx | pdf | md | html | xlsx)')
+  .option('-w, --workspace <id>', 'Workspace ID containing the file (default: personal workspace)')
+  .option('--format <type>', 'Export format: docx | pdf | md | html | xlsx', 'docx')
+  .option('-o, --out <path>', 'Output file or folder (default: current folder, server file name)')
+  .option('--json', 'Output result as JSON')
+  .action(async (fileId, options) => {
+    try {
+      const res = await docJobExport({ fileId, workspace: options.workspace, format: options.format, outPath: options.out });
+      console.log(options.json ? JSON.stringify(res) : chalk.green(`✅ Saved ${res.bytes} bytes → ${res.path}`));
     } catch (error) {
       console.error(chalk.red('❌'), error.message);
       process.exitCode = 1;
@@ -2193,6 +2318,26 @@ fileCommand
   .action(async (options) => {
     try {
       await projectFileSearchCmd(options);
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exit(1);
+    }
+  });
+
+const brainCommand = program.command('brain').description('Read-only search of the long-term memory (knowledge, cause-and-effect) of an AIVIN project');
+
+brainCommand
+  .command('search')
+  .description('Find the knowledge or cause-and-effect records that answer a question (search by meaning)')
+  .option('--kind <kind>', 'What to search: knowledge | causality')
+  .option('--project <id>', 'Project id on AIVIN')
+  .option('--workspace <id>', 'Workspace id (optional — auto-resolved from --project)')
+  .option('--query <query>', 'Question or search words')
+  .option('--limit <n>', 'Max records to return (default: 3, max: 5)')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(async (options) => {
+    try {
+      await projectBrainSearchCmd(options);
     } catch (error) {
       console.error(chalk.red('❌'), error.message);
       process.exit(1);

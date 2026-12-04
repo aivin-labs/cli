@@ -1544,6 +1544,17 @@ aivin file search --project=<id> --query="refund rules" --limit=3 --max-chars=20
 
 Prints `{query, project_id, items: [{file_id, file_name, chunk_index, text, score}], count}`. `--limit` is 1-20 (default 3). `--max-chars` caps the total passage text, 200-20000 (default 2000). Only files you can view that sit in the project's folder (or carry its project id) are searched.
 
+## `aivin brain search`
+
+Read-only search of a project's long-term memory: what AIVIN has learned (`knowledge`) or its cause-and-effect records (`causality`).
+
+```bash
+aivin brain search --kind=knowledge --project=<id> --query="refund policy" --limit=3 --json
+aivin brain search --kind=causality --project=<id> --query="why did churn rise" --json
+```
+
+Prints `{kind, query, project_id, items: [{id, text, source?, score, confidence?}], count}` (`confidence` only for `causality`; `text` is capped at ~700 chars). `--limit` is 1-5 (default 3). Calls `POST /memory/project-search` with your login/API key. Scope: the workspace that holds the project (you must be able to open the project), plus your own private records and your organization's shared ones - never another user's private records or another organization's. Superseded knowledge is skipped. Nothing is written, reinforced or deleted.
+
 ## `aivin doc`
 
 Hand off business document drafting or redesign/editing to AIVIN Drive's AI authoring engine (Doc, Sheet, Slide, Markdown, plain text) with verified project facts and source materials, and receive the Drive link immediately while AIVIN works in the background.
@@ -1556,6 +1567,25 @@ aivin doc edit <fileId> -p "Redesign the slides with stronger visuals and layout
 - `create` calls `POST /fileshare/:workspaceId/handoff-create` and returns `{url, fileId, workspaceId, folderId?, name, extension, status: "generating"}`.
 - `edit [fileId]` (or `--file <id>`) calls `POST /fileshare/:workspaceId/handoff-edit` and returns `{url, fileId, workspaceId, folderId?, name, extension, status: "editing"}`. Supported formats: `docx`, `doc`, `md`, `txt`, `xlsx`, `xls`, `pptx`, `ppt` (read-only/media formats like PDF/images/video are rejected, as are files currently processing or without edit permission).
 - Both accept `-w/--workspace <id>` (default: personal workspace), `--grounding <text>`, `--grounding-file <path>`, repeatable `--material <path>` (up to 12 UTF-8 files, each capped at 40,000 chars), `--lang <lang>`, `--json`, and `--print`.
+- Materials must be UTF-8 text: a binary file (pdf/docx/image) is now **rejected with a clear error** instead of being sent as garbage — extract its text first.
+
+### Document Job: follow a handoff to the end (04/12/2026)
+
+Every `create`/`edit` opens a **Document Job** on AIVIN (`queued → running → needs_input → ready | failed`). The result also carries `jobStatus`. Use these commands to follow it:
+
+```bash
+aivin doc create -p "Draft a services contract" --interactive --json     # → {fileId, ...}
+aivin doc wait <fileId> --json                                           # exit 0 ready, 2 failed, 3 needs_input, 4 timed out
+aivin doc answer <fileId> -a "0=Minh An Co." -a "1=12 months"            # only when status is needs_input
+aivin doc status <fileId>                                                # one-shot state + quality report
+aivin doc export <fileId> --format docx -o ./contract.docx               # download the finished file
+```
+
+- `--interactive` (create, docx/md only): AIVIN may pause and ask clarifying questions for missing required facts instead of guessing. Without it the old behaviour is kept (never asks).
+- `status`/`wait` print `{status, kind, questions?, hil_questions?, report?, error?, export_path?}`. `report` = `{assumptions_made, missing_info, left_blank, legal_conflicts, run_notes, applied?, failed?}` — what AIVIN decided on its own and what is still missing; read it and report it to the user.
+- `answer`: `-a "<index>=<text>"` (0-based question index, repeatable); no `-a` = use the default for every question. At most 3 clarification rounds per job.
+- Endpoints: `GET /fileshare/:ws/handoff/:fileId/status`, `POST .../answer`, `GET .../export?format=`. A file with an unfinished job rejects a new handoff (409).
+- Sheet/Slide handoffs have a job (status/report) but do not pause for questions yet.
 
 ## `aivin workspace`
 

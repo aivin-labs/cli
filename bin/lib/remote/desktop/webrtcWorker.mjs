@@ -12,7 +12,7 @@ import { createWebRtcRuntimeLoader } from './webrtcRuntime.mjs';
  * thoát của daemon (trình giữ chạy / tự lùi bản dựa vào mã đó), và lỗi native giữa phiên chỉ làm mất WebRTC (lùi JPEG), không mất daemon.
  *
  * Giao thức: mỗi dòng stdin / stdout một JSON.
- * daemon → con: `start {sessionId, viewerId, iceServers, videoBitrate, audio}` · `signal {msg}` · `push {frame}` · `pipe {name}` · `audio {enabled}` · `clipboard {clipboard}` · `secureDesktop {secureDesktop}` · `close {viewerId}` · `closeAll`
+ * daemon → con: `start {…mọi tuỳ chọn của createDesktopWebRtc().start}` · `signal {msg}` · `push {frame}` · `pipe {name}` · `audio {enabled}` · `clipboard {clipboard}` · `secureDesktop {secureDesktop}` · `close {viewerId}` · `closeAll`
  * daemon → con (con trỏ): `cursor {cursor}` · `cursorShape {shape}`
  * daemon → con (tệp thả vào): `fileReply {viewerId, msg}`
  * con → daemon: `started {viewerId, ok}` · `signal {payload}` · `status {payload}` · `input {raw, viewerId}` · `peerReady {viewerId}` ·
@@ -24,7 +24,7 @@ import { createWebRtcRuntimeLoader } from './webrtcRuntime.mjs';
 export const DESKTOP_WEBRTC_WORKER_ARG = '__desktop-webrtc-worker';
 const VIDEO_LIVE_MS = 3000;
 
-export async function runDesktopWebRtcWorker({ input = process.stdin, output = process.stdout } = {}) {
+export async function runDesktopWebRtcWorker({ input = process.stdin, output = process.stdout, createRtc = createDesktopWebRtc, exit = (code) => process.exit(code) } = {}) {
   // Bộ mã hoá hình chạy bằng CPU: máy bận mà ở mức thường thì có lượt đứng hình vài giây (đo 13/11/2026, 24 luồng đốt CPU: trung vị
   // 104 ms, lượt tệ nhất 3 s; trên mức thường: 94 ms, tệ nhất 106 ms). Không lên High để không giành ứng dụng người dùng đang dùng.
   try { os.setPriority(process.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* không đổi được thì chạy mức thường */ }
@@ -45,7 +45,7 @@ export async function runDesktopWebRtcWorker({ input = process.stdin, output = p
     const key = JSON.stringify(state);
     if (key !== lastState) { lastState = key; send({ t: 'state', ...state }); }
   };
-  rtc = createDesktopWebRtc({
+  rtc = createRtc({
     emitSignal: (payload) => send({ t: 'signal', payload }),
     emitStatus: (payload) => { send({ t: 'status', payload }); sendState(); },
     onInput: (raw, viewerId) => send({ t: 'input', raw, viewerId }),
@@ -80,15 +80,9 @@ export async function runDesktopWebRtcWorker({ input = process.stdin, output = p
   const stateTimer = setInterval(sendState, 1000);
 
   const handlers = {
-    start: async (m) => {
-      const ok = await rtc.start({
-        sessionId: m.sessionId,
-        viewerId: m.viewerId,
-        iceServers: m.iceServers || [],
-        videoBitrate: m.videoBitrate || null,
-        audio: m.audio !== false,
-      }).catch(() => false);
-      send({ t: 'started', viewerId: m.viewerId, ok });
+    start: async ({ t, ...options }) => {
+      const ok = await rtc.start(options).catch(() => false);
+      send({ t: 'started', viewerId: options.viewerId, ok });
       sendState();
     },
     signal: (m) => rtc.signal(m.msg).catch(() => false),
@@ -114,7 +108,7 @@ export async function runDesktopWebRtcWorker({ input = process.stdin, output = p
   await new Promise((resolve) => rl.on('close', resolve));
   clearInterval(stateTimer);
   rtc.closeAll();
-  process.exit(0);
+  exit(0);
 }
 
 /**
@@ -178,14 +172,16 @@ export function createDesktopWebRtcWorker({
     try { child.stdin.write(JSON.stringify(msg) + '\n'); } catch { /* con vừa chết */ }
   };
 
-  function start({ sessionId, viewerId, iceServers = [], videoBitrate = null, audio }) {
+  // Chuyển NGUYÊN bộ tuỳ chọn: bản liệt kê từng trường đã làm rơi `videoCodecs` (12/11 → 01/12/2026 máy thật luôn mã hoá VP8).
+  function start(options) {
+    const { viewerId } = options;
     ensure();
     peers.add(viewerId);
     return new Promise((resolve) => {
       const timer = setTimeout(() => { waiting.delete(viewerId); resolve(false); }, 30_000);
       timer.unref?.();
       waiting.set(viewerId, (ok) => { clearTimeout(timer); resolve(ok); });
-      send({ t: 'start', sessionId, viewerId, iceServers, videoBitrate, ...(typeof audio === 'boolean' ? { audio } : {}) });
+      send({ ...options, t: 'start' });
     });
   }
 

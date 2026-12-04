@@ -8,7 +8,7 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import { gzipSync } from 'zlib';
 import { createWebRtcRuntimeLoader, extractNpmTarball, installRuntime, integrityOk, runtimeDir, runtimePackages } from '../bin/lib/remote/desktop/webrtcRuntime.mjs';
-import { createDesktopWebRtcWorker, DESKTOP_WEBRTC_WORKER_ARG } from '../bin/lib/remote/desktop/webrtcWorker.mjs';
+import { createDesktopWebRtcWorker, runDesktopWebRtcWorker, DESKTOP_WEBRTC_WORKER_ARG } from '../bin/lib/remote/desktop/webrtcWorker.mjs';
 
 function tarEntry(name, body) {
   const header = Buffer.alloc(512);
@@ -126,6 +126,33 @@ test('worker client: tiến trình con chết giữa phiên → lùi JPEG, lời
   assert.equal(rtc.videoLive(), false);
   rtc.start({ sessionId: 's', viewerId: 'v2' });
   assert.equal(calls.length, 2, 'phiên sau dựng lại tiến trình con');
+});
+
+test('daemon → tiến trình con: mọi tuỳ chọn của phiên xem tới đúng bên dựng WebRTC (codec ưu tiên, bitrate, âm thanh)', async () => {
+  const started = [];
+  const createRtc = () => ({
+    start: async (options) => { started.push(options); return true; },
+    needsFallback: () => false, needsJpeg: () => false, hasVideo: () => true, localCursor: () => false, needsAudio: () => false, hasAudio: () => false,
+    closeAll: () => {},
+  });
+  let childDone;
+  const spawnImpl = () => {
+    const proc = new EventEmitter();
+    proc.stdin = new PassThrough();
+    proc.stdout = new PassThrough();
+    proc.kill = () => {};
+    childDone = runDesktopWebRtcWorker({ input: proc.stdin, output: proc.stdout, createRtc, exit: () => {} });
+    return proc;
+  };
+  const rtc = createDesktopWebRtcWorker({ command: ['aivin.exe'], spawnImpl });
+  const options = {
+    sessionId: 's', viewerId: 'v1', iceServers: [{ urls: 'stun:example' }],
+    videoBitrate: { start_kbps: 650, min_kbps: 300, max_kbps: 900 }, videoCodecs: ['AV1', 'VP8'], audio: false,
+  };
+  assert.equal(await rtc.start(options), true);
+  assert.deepEqual(started, [options]);
+  rtc.closeAll();
+  await childDone;
 });
 
 test('runtime loader: module npm rỗng (Bun gói JS thiếu native) không được coi là đã có runtime', async () => {

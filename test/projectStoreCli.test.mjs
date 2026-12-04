@@ -119,3 +119,27 @@ test('file search thiếu --query thì không gọi máy chủ', async () => {
     assert.equal(calls.length, 0);
   });
 });
+
+test('brain search gửi đúng body (limit kẹp về 5) và in một đối tượng JSON', async () => {
+  const hit = { id: 'k1', text: 'Hoàn tiền trong 7 ngày', source: 'ds1', score: 0.81 };
+  await withServer(() => ({ kind: 'knowledge', query: 'hoàn tiền', project_id: 'p1', items: [hit], count: 1 }), async (url, calls) => {
+    const run = await runCli(url, ['brain', 'search', '--kind=knowledge', '--project=p1', '--query=hoàn tiền', '--limit=9', '--json']);
+    assert.equal(run.code, 0, run.stderr);
+    assert.equal(calls[0].method, 'POST');
+    assert.equal(calls[0].pathname, '/memory/project-search');
+    assert.deepEqual(calls[0].body, { kind: 'knowledge', project_id: 'p1', query: 'hoàn tiền', limit: 5 });
+    assert.deepEqual(JSON.parse(run.stdout), { kind: 'knowledge', query: 'hoàn tiền', project_id: 'p1', items: [hit], count: 1 });
+  });
+});
+
+test('brain search sai --kind hoặc thiếu --query thì không gọi máy chủ', async () => {
+  await withServer(() => ({}), async (url, calls) => {
+    const badKind = await runCli(url, ['brain', 'search', '--kind=files', '--project=p1', '--query=x', '--json']);
+    assert.equal(badKind.code, 1);
+    assert.match(badKind.stderr, /--kind/);
+    const noQuery = await runCli(url, ['brain', 'search', '--kind=causality', '--project=p1', '--json']);
+    assert.equal(noQuery.code, 1);
+    assert.match(noQuery.stderr, /--query/);
+    assert.equal(calls.length, 0);
+  });
+});

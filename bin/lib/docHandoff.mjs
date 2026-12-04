@@ -16,10 +16,23 @@ async function resolveWebUrl(serverUrl) {
   return process.env.AIVIN_WEB_URL || (await fetchWebUrl(serverUrl)) || defaultWebUrl(serverUrl) || DEFAULT_WEB_URL;
 }
 
+const BINARY_PROBE_BYTES = 4096;
+
+/** Tệp nhị phân (pdf/docx/ảnh…) có byte NUL ở đầu — đọc UTF-8 sẽ ra rác và làm hỏng nguyên liệu, nên phải từ chối rõ ràng. */
+function looksBinary(buffer) {
+  return buffer.subarray(0, BINARY_PROBE_BYTES).includes(0);
+}
+
 function readUtf8Bounded(filePath, maxChars) {
   const abs = path.resolve(filePath);
-  const raw = fs.readFileSync(abs, 'utf8');
-  return raw.slice(0, maxChars).trim();
+  const buffer = fs.readFileSync(abs);
+  if (looksBinary(buffer)) {
+    throw new Error(
+      `Material "${path.basename(abs)}" is a binary file (pdf/docx/image…). Handoff materials must be UTF-8 text: extract its text first (or use --grounding-file), `
+      + 'or upload the file to AIVIN Drive and reference it in the prompt.',
+    );
+  }
+  return buffer.toString('utf8').slice(0, maxChars).trim();
 }
 
 function collectHandoffMaterials({ grounding, groundingFile, materialFiles = [] } = {}) {
@@ -71,6 +84,7 @@ export async function handoffCreateDoc({
   groundingFile,
   materialFiles = [],
   lang,
+  interactive = false,
   serverUrl: customServerUrl,
   auth: customAuth,
   webUrl: customWebUrl,
@@ -99,6 +113,7 @@ export async function handoffCreateDoc({
     ...(groundingText ? { grounding: groundingText } : {}),
     ...(materials.length ? { materials } : {}),
     ...(lang ? { lang: String(lang).trim() } : {}),
+    ...(interactive ? { interactive: true } : {}),
   };
 
   let res;
@@ -127,6 +142,7 @@ export async function handoffCreateDoc({
     name: String(data.name || name || ''),
     extension: String(data.extension || ext),
     status: String(data.status || 'generating'),
+    ...(data.job_status ? { jobStatus: String(data.job_status) } : {}),
   };
 }
 
@@ -194,5 +210,96 @@ export async function handoffEditDoc({
     name: String(data.name || ''),
     extension: String(data.extension || ''),
     status: String(data.status || 'editing'),
+    ...(data.job_status ? { jobStatus: String(data.job_status) } : {}),
   };
+}
+
+const JOB_TERMINAL = new Set(['ready', 'failed']);
+const JOB_WAITING_ON_USER = 'needs_input';
+const DEFAULT_WAIT_TIMEOUT_SEC = 900;
+const DEFAULT_POLL_INTERVAL_SEC = 5;
+const MIN_POLL_INTERVAL_SEC = 1;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function jobUrl(serverUrl, workspaceId, fileId, suffix) {
+  return `${serverUrl}/fileshare/${encodeURIComponent(workspaceId)}/handoff/${encodeURIComponent(fileId)}/${suffix}`;
+}
+
+function describeError(prefix, e) {
+  const reason = e?.response?.data?.message || e?.message || e?.code || 'unknown error';
+  return new Error(`${prefix}: ${reason}`, { cause: e });
+}
+
+/** Trạng thái Document Job của một tệp đã bàn giao (queued | running | needs_input | ready | failed) kèm câu hỏi/báo cáo chất lượng. */
+export async function docJobStatus({ fileId, workspace, serverUrl: customServerUrl, auth: customAuth } = {}) {
+  const cleanFileId = String(fileId || '').trim();
+  if (!cleanFileId) throw new Error('File ID is required to read a document job.');
+  const { serverUrl, auth, workspaceId } = await resolveHandoffTarget({ workspace, serverUrl: customServerUrl, auth: customAuth });
+  try {
+    const res = await axios.get(jobUrl(serverUrl, workspaceId, cleanFileId, 'status'), { ...auth, timeout: 30_000 });
+    return { workspaceId, ...(res.data ?? {}) };
+  } catch (e) {
+    throw describeError('AIVIN document status failed', e);
+  }
+}
+
+/**
+ * Chờ job đạt trạng thái kết thúc (`ready` | `failed`) HOẶC `needs_input` (cần agent trả lời) — dừng ở cái nào tới trước.
+ * Hết `timeoutSec` mà chưa xong thì trả trạng thái hiện tại kèm `timedOut: true` (job vẫn chạy tiếp ở nền).
+ */
+export async function docJobWait({ fileId, workspace, timeoutSec = DEFAULT_WAIT_TIMEOUT_SEC, intervalSec = DEFAULT_POLL_INTERVAL_SEC, onTick, serverUrl, auth } = {}) {
+  const deadline = Date.now() + Math.max(1, Number(timeoutSec) || DEFAULT_WAIT_TIMEOUT_SEC) * 1000;
+  const interval = Math.max(MIN_POLL_INTERVAL_SEC, Number(intervalSec) || DEFAULT_POLL_INTERVAL_SEC) * 1000;
+  for (;;) {
+    const job = await docJobStatus({ fileId, workspace, serverUrl, auth });
+    if (typeof onTick === 'function') onTick(job);
+    if (JOB_TERMINAL.has(job.status) || job.status === JOB_WAITING_ON_USER) return { ...job, timedOut: false };
+    if (Date.now() + interval > deadline) return { ...job, timedOut: true };
+    await sleep(interval);
+  }
+}
+
+/**
+ * Trả lời câu hỏi làm rõ của job `needs_input`. `answers` = [{ id, answer }] với id là chỉ số câu hỏi từ 0; bỏ trống = "dùng phương án mặc định".
+ */
+export async function docJobAnswer({ fileId, workspace, answers = [], note, serverUrl: customServerUrl, auth: customAuth } = {}) {
+  const cleanFileId = String(fileId || '').trim();
+  if (!cleanFileId) throw new Error('File ID is required to answer a document job.');
+  const { serverUrl, auth, workspaceId } = await resolveHandoffTarget({ workspace, serverUrl: customServerUrl, auth: customAuth });
+  const payload = {
+    ...(answers.length ? { answers: answers.map((a) => ({ id: String(a.id), answer: String(a.answer ?? '') })) } : {}),
+    ...(note ? { note: String(note) } : {}),
+  };
+  try {
+    const res = await axios.post(jobUrl(serverUrl, workspaceId, cleanFileId, 'answer'), payload, { ...auth, timeout: 30_000 });
+    return { workspaceId, ...(res.data ?? {}) };
+  } catch (e) {
+    throw describeError('AIVIN document answer failed', e);
+  }
+}
+
+/** Tải bản xuất của tài liệu (docx | pdf | md | html | xlsx…) về `outPath` (mặc định thư mục hiện tại). */
+export async function docJobExport({ fileId, workspace, format = 'docx', outPath, serverUrl: customServerUrl, auth: customAuth } = {}) {
+  const cleanFileId = String(fileId || '').trim();
+  if (!cleanFileId) throw new Error('File ID is required to export a document.');
+  const { serverUrl, auth, workspaceId } = await resolveHandoffTarget({ workspace, serverUrl: customServerUrl, auth: customAuth });
+  let res;
+  try {
+    res = await axios.get(jobUrl(serverUrl, workspaceId, cleanFileId, 'export'), {
+      ...auth, params: { format }, responseType: 'arraybuffer', timeout: 120_000,
+    });
+  } catch (e) {
+    throw describeError('AIVIN document export failed', e);
+  }
+  const disposition = String(res.headers?.['content-disposition'] || '');
+  const nameMatch = /filename="?([^";]+)"?/i.exec(disposition);
+  const serverName = nameMatch ? decodeURIComponent(nameMatch[1]) : `${cleanFileId}.${format}`;
+  let target = path.resolve(outPath || serverName);
+  if (fs.existsSync(target) && fs.statSync(target).isDirectory()) target = path.join(target, serverName);
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, Buffer.from(res.data));
+  return { path: target, bytes: res.data.byteLength ?? Buffer.byteLength(Buffer.from(res.data)), format, fileId: cleanFileId, workspaceId };
 }
