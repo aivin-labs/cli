@@ -7,6 +7,7 @@ import path from 'path';
 process.env.AIVIN_REMOTE_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-remote-home-'));
 const { buildOfficeTools, detectOfficeApps } = await import('../bin/lib/remote/office/index.mjs');
 const { buildTools } = await import('../bin/lib/remote/toolHandlers.mjs');
+const { createUndoStore } = await import('../bin/lib/remote/undoStore.mjs');
 
 function fakeHost() {
   const calls = [];
@@ -120,4 +121,114 @@ test('host Office (C#) chạy thật phần thuần: chống chèn công thức 
   assert.equal(res.formula, '=1+1');
   assert.equal(res.killed, 0);
   assert.equal(res.left, false);
+});
+
+const officeRoot = () => fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'office-root-')));
+const byName = (host, env) => Object.fromEntries(buildOfficeTools(host, ['excel', 'word']).map((t) => [t.name, { ...t, run: (a, c = {}) => t.handler(a, c, env) }]));
+
+test('word.edit: yêu cầu thiếu / sai / mâu thuẫn bị chặn trước khi gọi Word (08/12/2026)', async () => {
+  const root = officeRoot();
+  const host = fakeHost();
+  const edit = byName(host, { roots: [root] })['office.word.edit'];
+  fs.writeFileSync(path.join(root, 'logo.png'), 'x');
+  const bad = [
+    {}, { find: '', append: '' }, { find: 'a' }, { replace: 'b', append: 'x' }, { find: 'x'.repeat(256), replace: 'y' },
+    { insert: 'moi' }, { insert: 'moi', insert_after: 'a', insert_before: 'b' }, { insert_after: 'a' }, { insert: 'moi', insert_after: 'hai\ndong' },
+    { insert: 'moi', insert_after: 'x'.repeat(256) }, { format: { bold: true } }, { style: 'heading1' }, { format_text: 'a' }, { format_text: 'a', format: {} },
+    { append: 'x', style: 'khong-co' }, { append: 'x', style: 'constructor' }, { append: 'x', format: 'bold' }, { append: 'x', format: { bold: 'yes' } },
+    { append: 'x', format: { size: 0 } }, { append: 'x', format: { size: 'to' } }, { append: 'x', format: { color: 'red' } }, { append: 'x', format: { align: 'middle' } },
+    { image_path: 'notes.txt' }, { image_path: 'logo.png', image_width_cm: -1 },
+  ];
+  for (const args of bad) await assert.rejects(edit.run({ path: 'd.docx', ...args }), (e) => e.code === 'INVALID_ARGS', JSON.stringify(args));
+  await assert.rejects(edit.run({ path: 'd.docx', image_path: 'khong.png' }), (e) => e.code === 'NOT_FOUND');
+  await assert.rejects(edit.run({ path: 'd.docx', image_path: '../../x.png' }), (e) => e.code === 'ROOT_DENIED');
+  assert.equal(host.calls.length, 0);
+
+  await edit.run({ path: 'd.docx', find: 'a', replace: '', insert: 'x\r\ny\nz', insert_before: 'dong', image_path: 'logo.png', image_width_cm: '4', style: 'bullet', format: { color: '1F4E79', align: 'right', size: '14', italic: false } });
+  const sent = host.calls[0].args;
+  assert.equal(sent.replace, '');
+  assert.equal(sent.insert, 'x\ry\rz');
+  assert.equal(sent.insert_before, 'dong');
+  assert.equal(sent.image_path, path.join(root, 'logo.png'));
+  assert.equal(sent.image_width_cm, 4);
+  assert.equal(sent.style, -49);
+  assert.deepEqual(sent.format, { italic: false, size: 14, color: 0x794e1f, align: 2 });
+  // Giá trị rỗng model hay gửi kèm không được tính là có.
+  await edit.run({ path: 'd.docx', append: 'x', format: {}, image_path: '', insert_after: '', style: '' });
+  assert.equal(host.calls[1].args.format, undefined);
+  assert.equal(host.calls[1].args.insert_after, undefined);
+});
+
+test('sửa Office giữ bản cũ để hoàn tác; hỏng mà tệp không đổi thì không ghi nhật ký; tệp mới thì hoàn tác bỏ đi', async () => {
+  const root = officeRoot();
+  const undo = createUndoStore({ dir: path.join(root, '.undo') });
+  const doc = path.join(root, 'd.docx');
+  let behave = (args) => fs.writeFileSync(args.path, 'ban moi');
+  const host = { call: async (_op, args) => { behave(args); return { saved: true }; } };
+  const tools = byName(host, { roots: [root], undo });
+  fs.writeFileSync(doc, 'ban cu');
+
+  const res = await tools['office.word.edit'].run({ path: 'd.docx', append: 'x', undo_group: 'g1' });
+  assert.equal(res.previous_version_kept, true);
+  await tools['office.word.edit'].run({ path: 'd.docx', append: 'y', undo_group: 'g1' });
+  behave = () => { throw Object.assign(new Error('NOT_FOUND'), { code: 'NOT_FOUND' }); };
+  await assert.rejects(tools['office.word.edit'].run({ path: 'd.docx', append: 'x', undo_group: 'g2' }));
+  assert.deepEqual(undo.history().map((g) => g.group), ['g1']);
+  await undo.undo('g1', [root]);
+  assert.equal(fs.readFileSync(doc, 'utf8'), 'ban cu');
+
+  // Huỷ giữa chừng: Office có thể vẫn đang lưu → vẫn giữ bản cũ.
+  const aborted = new AbortController();
+  behave = () => { aborted.abort(); throw new Error('cancelled'); };
+  await assert.rejects(tools['office.excel.write'].run({ path: 'b.xlsx', cells: { A1: 1 }, undo_group: 'g3' }, { signal: aborted.signal }));
+  fs.writeFileSync(path.join(root, 'b.xlsx'), 'cu');
+  await assert.rejects(tools['office.excel.write'].run({ path: 'b.xlsx', cells: { A1: 1 }, undo_group: 'g4' }, { signal: aborted.signal }));
+  assert.ok(undo.history().some((g) => g.group === 'g4'));
+
+  behave = (args) => fs.writeFileSync(args.path, 'tao moi');
+  const made = await tools['office.excel.write'].run({ path: 'moi.xlsx', cells: { A1: 1 }, create: true, undo_group: 'g5' });
+  assert.equal(made.previous_version_kept, undefined);
+  await undo.undo('g5', [root]);
+  assert.equal(fs.existsSync(path.join(root, 'moi.xlsx')), false);
+
+  // Máy không có kho hoàn tác (BE cũ vẫn gọi được, không undo_group thì vào nhóm theo ngày).
+  const plain = byName(host, { roots: [root] });
+  assert.deepEqual(await plain['office.word.edit'].run({ path: 'd.docx', append: 'x' }), { saved: true });
+  await tools['office.word.edit'].run({ path: 'd.docx', append: 'x' });
+  assert.ok(undo.history().some((g) => g.group.startsWith('manual-')));
+  assert.deepEqual(tools['office.word.edit'].lockKeys({ path: 'd.docx' }, { roots: [root] }), [doc]);
+  assert.deepEqual(tools['office.excel.write'].lockKeys({ path: 'd.docx' }, { roots: [root] }), [doc]);
+});
+
+test('hoàn tác khi tệp đang bị chương trình khác khoá: giữ lại để làm lại, không mất bản cũ', { skip: process.platform !== 'win32' }, async () => {
+  const { spawn } = await import('child_process');
+  const root = officeRoot();
+  const undo = createUndoStore({ dir: path.join(root, '.undo') });
+  const locked = path.join(root, 'locked.docx');
+  const free = path.join(root, 'free.docx');
+  for (const f of [locked, free]) fs.writeFileSync(f, 'cu');
+  const tx = undo.begin('g1', 'office');
+  for (const f of [locked, free]) { await tx.backupFile(f); fs.writeFileSync(f, 'moi'); }
+  tx.commit();
+
+  const holder = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', "$s = [IO.File]::Open($env:LOCK_FILE, 'Open', 'ReadWrite', 'None'); Write-Output ready; Start-Sleep -Seconds 60"], { env: { ...process.env, LOCK_FILE: locked }, windowsHide: true });
+  try {
+    await new Promise((resolve, reject) => { holder.stdout.once('data', resolve); holder.once('exit', reject); });
+    const first = await undo.undo('g1', [root]);
+    assert.equal(first.can_retry, true);
+    assert.equal(first.undone, 1);
+    assert.equal(fs.readFileSync(free, 'utf8'), 'cu');
+    assert.equal(undo.history()[0].undone, false);
+    assert.equal(undo.history()[0].items, 1);
+  } finally {
+    const exited = new Promise((resolve) => holder.once('exit', resolve));
+    holder.kill();
+    await exited;
+  }
+  const second = await undo.undo('g1', [root]);
+  assert.equal(second.undone, 1);
+  assert.equal(second.can_retry, undefined);
+  assert.equal(fs.readFileSync(locked, 'utf8'), 'cu');
+  assert.equal(undo.history().find((g) => g.group === 'g1').undone, true);
+  await assert.rejects(undo.undo('g1', [root]), (e) => e.code === 'INVALID_ARGS');
 });

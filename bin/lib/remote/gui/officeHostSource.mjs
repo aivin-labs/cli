@@ -11,6 +11,12 @@ namespace AivinGui {
   public static class Office {
     const int MAX_CELLS = 5000;
     const int MAX_TEXT = 200000;
+    const int MAX_MATCHES = 2000;
+    const int WD_COLLAPSE_END = 0;
+    const int WD_WITHIN_TABLE = 12;
+    const int WD_BODY_OUTLINE = 10;
+    const int WD_STYLE_NORMAL = -1;
+    const double POINTS_PER_CM = 28.3465;
 
     class Opened { public object App; public object Doc; public bool Own; public int Pid; }
 
@@ -376,10 +382,12 @@ namespace AivinGui {
      */
     static object ExcelWrite(Dictionary<string, object> a) {
       string path = S(a, "path");
+      bool createdNow = B(a, "create", false) && !File.Exists(path);
       Opened o = OpenWorkbook(path, B(a, "create", false), false);
       bool userDirty = UserHasUnsavedEdits(o, path);
       bool save = ShouldSave(o, a, userDirty);
       bool formula = B(a, "formula", false);
+      bool ok = false;
       try {
         object ws = SheetOf(o.Doc, S(a, "sheet"));
         var written = new Dictionary<string, object>();
@@ -413,8 +421,13 @@ namespace AivinGui {
         Release(ws);
         var res = new Dictionary<string, object> { { "path", path }, { "written", written }, { "open_in_user_excel", !o.Own } };
         AddSaveState(res, o, save, "Excel", userDirty, path);
+        ok = true;
         return res;
-      } finally { CloseWorkbook(o, save); }
+      } finally {
+        // Hỏng giữa chừng → không lưu bản dở; tệp vừa tạo cho lần này thì bỏ.
+        CloseWorkbook(o, save && ok);
+        if (createdNow && !ok) DeleteQuietly(path);
+      }
     }
 
     // ── Word ───────────────────────────────────────────────────────────────────────────────────
@@ -484,36 +497,224 @@ namespace AivinGui {
       return n;
     }
 
-    /** Thay chữ (mọi chỗ, giữ định dạng của Word) và / hoặc thêm đoạn cuối tài liệu. */
+    static void DeleteQuietly(string path) { try { File.Delete(path); } catch { } }
+
+    /** Chữ đưa vào ô tìm của Word: dấu ^ là ký tự điều khiển, phải nhân đôi. */
+    static string FindLiteral(string text) { return text.Replace("^", "^^"); }
+
+    /** Tìm tiếp từ vị trí của range (tới cuối tài liệu); thấy thì range trỏ đúng chỗ khớp. */
+    static bool FindIn(object range, string text) {
+      object finder = Get(range, "Find");
+      try {
+        Call(finder, "ClearFormatting");
+        return Convert.ToBoolean(Call(finder, "Execute", FindLiteral(text), true, false, false, false, false, true, 0, false));
+      } finally { Release(finder); }
+    }
+
+    static object ParagraphOf(object range) {
+      object paras = Get(range, "Paragraphs");
+      object first = Get(paras, "Item", 1);
+      object result = Get(first, "Range");
+      Release(first); Release(paras);
+      return result;
+    }
+
+    /** Đoạn chứa chữ mốc. Tìm TRƯỚC mọi thay đổi: không thấy / nằm trong bảng thì không sửa gì. */
+    static object AnchorParagraph(object doc, string anchor) {
+      object range = Get(doc, "Content");
+      try {
+        if (!FindIn(range, anchor)) throw new GuiError("NOT_FOUND", "Text to insert next to was not found in the document: " + anchor);
+        if (Convert.ToBoolean(Get(range, "Information", WD_WITHIN_TABLE))) throw new GuiError("INVALID_ARGS", "That text is inside a table: pick a line outside the table, or use find + replace");
+        return ParagraphOf(range);
+      } finally { Release(range); }
+    }
+
+    static object Span(object doc, int start, int end) { return Call(doc, "Range", start, end); }
+    static int Pos(object range, string name) { return Convert.ToInt32(Get(range, name)); }
+
+    static bool IsHeading(object paragraph) {
+      object format = Get(paragraph, "ParagraphFormat");
+      try { return Convert.ToInt32(Get(format, "OutlineLevel")) < WD_BODY_OUTLINE; } finally { Release(format); }
+    }
+
+    /** Phần vừa chèn: chữ (nếu có) và chỗ trống dành cho ảnh (nếu có). */
+    class Block { public object Text; public object Picture; }
+
+    /**
+     * Chèn đoạn mới sát đoạn mốc (sau hoặc trước), kèm một đoạn trống cho ảnh khi cần. Đoạn mốc là tiêu đề thì đoạn mới về kiểu thường
+     * (không biến nội dung thành tiêu đề).
+     */
+    static Block InsertBlock(object doc, object paragraph, bool after, string text, bool picture) {
+      bool heading = IsHeading(paragraph);
+      object content = Get(doc, "Content");
+      bool emptyDoc = Convert.ToString(Get(content, "Text")) == "\r";
+      Release(content);
+      string body = text ?? "";
+      int pos = emptyDoc ? 0 : after ? Pos(paragraph, "End") - 1 : Pos(paragraph, "Start");
+      object at = Span(doc, pos, pos);
+      int textStart, textEnd, pictureAt;
+      if (emptyDoc) {
+        Call(at, "InsertAfter", body + (picture && text != null ? "\r" : ""));
+        textStart = 0; textEnd = Pos(at, "End") - (picture && text != null ? 1 : 0);
+        pictureAt = text != null ? Pos(at, "End") : 0;
+      } else if (after) {
+        Call(at, "InsertAfter", "\r" + body + (picture && text != null ? "\r" : ""));
+        textStart = pos + 1; textEnd = Pos(at, "End") - (picture && text != null ? 1 : 0);
+        pictureAt = Pos(at, "End");
+      } else {
+        Call(at, "InsertBefore", body + "\r" + (picture && text != null ? "\r" : ""));
+        textStart = pos; textEnd = Pos(at, "End") - (picture && text != null ? 2 : 1);
+        pictureAt = text != null ? Pos(at, "End") - 1 : pos;
+      }
+      Release(at);
+      var block = new Block { Text = text == null ? null : Span(doc, textStart, textEnd), Picture = picture ? Span(doc, pictureAt, pictureAt) : null };
+      // Chỉ đổi kiểu các đoạn MỚI: khoảng vừa chèn còn chứa dấu ngắt của chính đoạn tiêu đề.
+      if (heading && block.Text != null) ParagraphStyle(block.Text, WD_STYLE_NORMAL);
+      if (heading && block.Picture != null) ParagraphStyle(block.Picture, WD_STYLE_NORMAL);
+      return block;
+    }
+
+    /** Đặt kiểu cho cả đoạn: gán lên một phần đoạn thì Word chỉ đặt kiểu chữ liên kết, không thành tiêu đề. */
+    static void ParagraphStyle(object range, int style) {
+      object paras = Get(range, "Paragraphs");
+      Set(paras, "Style", style);
+      Release(paras);
+    }
+
+    static object LastParagraph(object doc) {
+      object paras = Get(doc, "Paragraphs");
+      object last = Get(paras, "Last");
+      object result = Get(last, "Range");
+      Release(last); Release(paras);
+      return result;
+    }
+
+    /** Chèn ảnh vào chỗ trống, không rộng hơn phần chữ của trang. Trả đoạn chứa ảnh. */
+    static object PlacePicture(object doc, object slot, string file, double widthCm) {
+      object shapes = Get(doc, "InlineShapes");
+      object pic = Call(shapes, "AddPicture", file, false, true, slot);
+      double w = Convert.ToDouble(Get(pic, "Width")), h = Convert.ToDouble(Get(pic, "Height"));
+      object page = Get(doc, "PageSetup");
+      double max = Convert.ToDouble(Get(page, "PageWidth")) - Convert.ToDouble(Get(page, "LeftMargin")) - Convert.ToDouble(Get(page, "RightMargin"));
+      double target = widthCm > 0 ? widthCm * POINTS_PER_CM : w;
+      if (max > 0 && max < 10000 && target > max) target = max;
+      if (w > 0 && Math.Abs(target - w) > 0.5) {
+        Set(pic, "Width", (float)target);
+        Set(pic, "Height", (float)(h * target / w));
+      }
+      object range = Get(pic, "Range");
+      object paragraph = ParagraphOf(range);
+      Release(range); Release(page); Release(pic); Release(shapes);
+      return paragraph;
+    }
+
+    /** style = mã kiểu dựng sẵn; format = bold / italic / underline / size / color (BGR) / align (đã kiểm ở phía Node). */
+    static void Restyle(object range, Dictionary<string, object> a) {
+      if (a.ContainsKey("style") && a["style"] != null) ParagraphStyle(range, I(a, "style", WD_STYLE_NORMAL));
+      var f = a.ContainsKey("format") ? a["format"] as Dictionary<string, object> : null;
+      if (f == null) return;
+      object font = Get(range, "Font");
+      if (f.ContainsKey("bold")) Set(font, "Bold", B(f, "bold", false) ? -1 : 0);
+      if (f.ContainsKey("italic")) Set(font, "Italic", B(f, "italic", false) ? -1 : 0);
+      if (f.ContainsKey("underline")) Set(font, "Underline", B(f, "underline", false) ? 1 : 0);
+      if (f.ContainsKey("size")) Set(font, "Size", Convert.ToSingle(f["size"]));
+      if (f.ContainsKey("color")) Set(font, "Color", I(f, "color", 0));
+      Release(font);
+      Align(range, a);
+    }
+
+    static void Align(object range, Dictionary<string, object> a) {
+      var f = a.ContainsKey("format") ? a["format"] as Dictionary<string, object> : null;
+      if (f == null || !f.ContainsKey("align")) return;
+      object paragraph = Get(range, "ParagraphFormat");
+      Set(paragraph, "Alignment", I(f, "align", 0));
+      Release(paragraph);
+    }
+
+    /** Mọi chỗ khớp: chạy apply rồi đi tiếp. Trả số chỗ. */
+    static int EachMatch(object doc, string find, Action<object> apply) {
+      int n = 0;
+      object range = Get(doc, "Content");
+      while (n < MAX_MATCHES && FindIn(range, find)) {
+        apply(range);
+        Call(range, "Collapse", WD_COLLAPSE_END);
+        n++;
+      }
+      Release(range);
+      return n;
+    }
+
+    static string TextOf(object doc) {
+      object content = Get(doc, "Content");
+      try { return Convert.ToString(Get(content, "Text")); } finally { Release(content); }
+    }
+
+    /** Thay mọi chỗ, giữ định dạng. Chữ thay dài / nhiều đoạn / có ^ thì ô thay của Word không nhận → đặt thẳng vào từng chỗ. */
+    static int ReplaceAll(object doc, string find, string replace) {
+      if (replace.Length > 255 || replace.IndexOf('\r') >= 0 || replace.IndexOf('^') >= 0)
+        return EachMatch(doc, find, delegate (object r) { Set(r, "Text", replace); });
+      int before = CountOf(TextOf(doc), find);
+      object content = Get(doc, "Content");
+      object finder = Get(content, "Find");
+      Call(finder, "Execute", FindLiteral(find), true, false, false, false, false, true, 1, false, replace, 2);
+      Release(finder); Release(content);
+      // Chữ thay chứa chữ cũ ("2025" → "2025-2026") thì đếm còn lại vẫn thấy → lấy số chỗ trước khi thay.
+      return replace.IndexOf(find, StringComparison.Ordinal) >= 0 ? before : before - CountOf(TextOf(doc), find);
+    }
+
+    /** Thứ tự: thay chữ → chèn giữa → thêm cuối / ảnh → định dạng. */
+    static void ApplyWordEdit(object doc, Dictionary<string, object> a, Dictionary<string, object> res) {
+      string find = S(a, "find"), append = S(a, "append"), insert = S(a, "insert"), image = S(a, "image_path"), formatText = S(a, "format_text");
+      string after = S(a, "insert_after"), anchor = after ?? S(a, "insert_before");
+      object anchorRange = anchor == null ? null : AnchorParagraph(doc, anchor);
+      double widthCm = a.ContainsKey("image_width_cm") && a["image_width_cm"] != null ? Convert.ToDouble(a["image_width_cm"]) : 0;
+      var added = new List<object>();
+      var pictures = new List<object>();
+      if (find != null) res["replaced"] = ReplaceAll(doc, find, S(a, "replace") ?? "");
+      if (anchorRange != null) {
+        Block block = InsertBlock(doc, ParagraphOf(anchorRange), after != null, insert, image != null);
+        if (block.Text != null) { added.Add(block.Text); res["inserted_chars"] = insert.Length; }
+        if (block.Picture != null) { pictures.Add(PlacePicture(doc, block.Picture, image, widthCm)); res["image_inserted"] = true; }
+        Release(anchorRange);
+      }
+      bool pictureAtEnd = image != null && anchorRange == null;
+      if (append != null || pictureAtEnd) {
+        Block block = InsertBlock(doc, LastParagraph(doc), true, append, pictureAtEnd);
+        if (block.Text != null) { added.Add(block.Text); res["appended_chars"] = append.Length; }
+        if (block.Picture != null) { pictures.Add(PlacePicture(doc, block.Picture, image, widthCm)); res["image_inserted"] = true; }
+      }
+      bool styling = (a.ContainsKey("style") && a["style"] != null) || (a.ContainsKey("format") && a["format"] != null);
+      if (styling && formatText != null) {
+        res["formatted"] = EachMatch(doc, formatText, delegate (object r) { Restyle(r, a); });
+        if ((int)res["formatted"] == 0 && find == null && added.Count + pictures.Count == 0) throw new GuiError("NOT_FOUND", "Text to format was not found in the document: " + formatText);
+      } else if (styling) {
+        foreach (object r in added) Restyle(r, a);
+      }
+      // Đoạn chứa ảnh chỉ nhận căn lề (kiểu đoạn / kiểu chữ dành cho phần chữ).
+      if (formatText == null) foreach (object r in pictures) Align(r, a);
+      foreach (object r in added) Release(r);
+      foreach (object r in pictures) Release(r);
+      if (find == null && added.Count + pictures.Count == 0 && formatText == null) throw new GuiError("INVALID_ARGS", "Give find + replace, insert, append, image_path or format_text");
+    }
+
+    /** Sửa Word: chỉ lưu khi TRỌN yêu cầu thành công. */
     static object WordEdit(Dictionary<string, object> a) {
       string path = S(a, "path");
+      bool createdNow = B(a, "create", false) && !File.Exists(path);
       Opened o = OpenDocument(path, B(a, "create", false), false);
       bool userDirty = UserHasUnsavedEdits(o, path);
       bool save = ShouldSave(o, a, userDirty);
+      bool ok = false;
       try {
         var res = new Dictionary<string, object> { { "path", path }, { "open_in_user_word", !o.Own } };
+        ApplyWordEdit(o.Doc, a, res);
         AddSaveState(res, o, save, "Word", userDirty, path);
-        string find = S(a, "find"), replace = S(a, "replace"), append = S(a, "append");
-        if (!string.IsNullOrEmpty(find)) {
-          object content = Get(o.Doc, "Content");
-          int before = CountOf(Convert.ToString(Get(content, "Text")), find);
-          object finder = Get(content, "Find");
-          Call(finder, "Execute", find, true, false, false, false, false, true, 1, false, replace ?? "", 2);
-          Release(finder); Release(content);
-          object after = Get(o.Doc, "Content");
-          res["replaced"] = before - CountOf(Convert.ToString(Get(after, "Text")), find);
-          Release(after);
-        }
-        if (!string.IsNullOrEmpty(append)) {
-          object content = Get(o.Doc, "Content");
-          Call(content, "InsertParagraphAfter");
-          Call(content, "InsertAfter", append);
-          Release(content);
-          res["appended_chars"] = append.Length;
-        }
-        if (!res.ContainsKey("replaced") && !res.ContainsKey("appended_chars")) throw new GuiError("INVALID_ARGS", "Give find + replace and / or append");
+        ok = true;
         return res;
-      } finally { CloseDocument(o, save); }
+      } finally {
+        CloseDocument(o, save && ok);
+        if (createdNow && !ok) DeleteQuietly(path);
+      }
     }
 
     // ── Outlook ────────────────────────────────────────────────────────────────────────────────

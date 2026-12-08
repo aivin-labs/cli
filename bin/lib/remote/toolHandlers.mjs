@@ -23,7 +23,8 @@ import { buildProcessTools, shellCommand } from './processes.mjs';
 import { buildAgentTools, createAgentRunner } from './codingAgents.mjs';
 import { buildLightcodeTools } from './lightcodeAgent.mjs';
 import { buildAccountSyncTools } from './lightcodeAccountSync.mjs';
-import { buildLocalLlmTools, createLocalLlm } from './localLlm.mjs';
+import { LIGHTCODE_LLM, buildLocalLlmTools, createLocalLlm } from './localLlm.mjs';
+import { buildLocalImageTool, buildLocalPictureTool } from './localImage.mjs';
 import { buildLlmLoginTools, createLlmLogin } from './localLlmLogin.mjs';
 import { buildCommandAuthEnv, redactAuthText } from './ephemeralAuth.mjs';
 
@@ -807,7 +808,7 @@ export function buildTools(env) {
       input_schema: schema({ limit: num('default 10') }) },
     { name: 'fs.undo', group: ToolGroup.FS_WRITE,
       handler: (a, _c, e) => { if (!e.undo) throw undoUnavailable(); return e.undo.undo(a.group, e.roots); },
-      description: 'Undo every file change of one group (default: the most recent group not yet undone): restores deleted and overwritten files, moves files back, removes files the AI created. Nothing the user changed since is overwritten.',
+      description: 'Undo every file change of one group (default: the most recent group not yet undone): restores deleted and overwritten files (including Word and Excel files edited with office.*), moves files back, removes files the AI created. Nothing the user changed since is overwritten. A file still open in another program is kept for a later retry (can_retry).',
       input_schema: schema({ group: str('group id from fs.history; default the latest') }) },
     { name: 'fs.measure', group: ToolGroup.FS_READ, read_only: true, internal: true, handler: fsMeasure,
       description: 'BE-only: file count and size of paths about to be deleted (shown on the approval card).', input_schema: schema({}) },
@@ -884,6 +885,14 @@ export function buildTools(env) {
     sharedLlm ||= env.localLlm || createLocalLlm();
     if (sharedLlm.available()) {
       tools.push(...buildLocalLlmTools(sharedLlm));
+      // Ảnh bằng tài khoản web của chủ máy — máy tổ chức không dùng (tài khoản không phải của thành viên).
+      if (!sharedLlm.memberMode) {
+        tools.push(buildLocalImageTool({
+          connector: () => LIGHTCODE_LLM.find()?.connector, resolve: (e, p) => resolveInRoots(e.roots, p), display: (e, p) => displayPath(e.roots, p),
+          undoOf, DeviceToolError, schema, str, num,
+        }));
+        tools.push(buildLocalPictureTool({ connector: () => LIGHTCODE_LLM.find()?.connector, DeviceToolError, schema, str, num }));
+      }
       if (sharedLlm.memberMode) {
         sharedLlmLogin ||= createLlmLogin({ llm: sharedLlm });
         tools.push(...buildLlmLoginTools(sharedLlmLogin));

@@ -169,7 +169,9 @@ export function createMascotChat({
     const chip = fileChip(workDir, { dir: () => true });
     return { ...chip, name: t(MascotText.ASK_WORKDIR_CHIP, { name: chip.name || workDir }), pinned: true, detach_tip: t(MascotText.ASK_WORKDIR_DETACH) };
   };
-  const workContext = () => (workDir ? { working_dir: workDir } : {});
+  /** Thư mục đang mở trong Explorer của câu gửi từ khung trong Explorer —chỉ cho đúng câu đó (`replyAt`). */
+  let placeDir = null;
+  const workContext = () => (placeDir || workDir ? { working_dir: placeDir || workDir } : {});
   /** Cửa sổ chủ máy đang dùng khi hỏi (mascot/index.mjs `userWindow`) của lượt / cuộc nói chuyện gần nhất, hoặc null. */
   let target = null;
   const context = () => (target ? { context: { window: target } } : {});
@@ -365,7 +367,9 @@ export function createMascotChat({
    */
   const answerLine = (role, text, id, payload, { peek = false, ...extra } = {}) => {
     const rowId = id || `${role}-${randomUUID()}`;
-    const base = { ...extra, ...linkButtons(payload) };
+    // `more` + `full` cho khung trong File Explorer: đủ chỗ hiện nguyên câu trả lời (ô hỏi vẫn dùng bản ngắn).
+    const full = typeof payload?.full === 'string' ? payload.full.trim() : '';
+    const base = { ...extra, ...linkButtons(payload), ...(payload?.more ? { more: true } : {}), ...(full ? { full } : {}) };
     const blocks = readBlocks(payload);
     if (!blocks) return row(role, text, rowId, base);
     row(role, text, rowId, { ...base, blocks, ...(peek ? { peek: true } : {}) });
@@ -435,10 +439,12 @@ export function createMascotChat({
     setBusy(true);
     row(ChatRole.PROGRESS, t(MascotText.ASK_THINKING), PROGRESS_ROW, { typing: true });
     if (extra?.session_id) { currentSessionId = extra.session_id; noteDeviceSession(extra.session_id); }
+    // Chụp trước lần chờ đầu tiên: `replyAt` trả `placeDir` về ngay sau đó.
+    const work = workContext();
     let ack;
     try {
       // `stream`: xin chữ chạy của câu trả lời (`delta`); `links` / `blocks`: hiện được nút mở link, bảng, thẻ, ảnh — BE cũ bỏ qua các trường này.
-      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, { text, request_id: current, stream: true, links: true, blocks: true, ...context(), ...workContext(), ...extra });
+      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, { text, request_id: current, stream: true, links: true, blocks: true, ...context(), ...work, ...extra });
       if (ack?.session_id) { currentSessionId = ack.session_id; noteDeviceSession(ack.session_id); }
     } catch (e) {
       answering = null;
@@ -448,6 +454,8 @@ export function createMascotChat({
     answering = null;
     if (!ack?.ok) {
       finish();
+      // BE còn chạy lượt mà máy không còn nhớ (bot vừa khởi động lại / đã thôi chờ) → giao câu mới chạy song song, không báo lỗi.
+      if (ack?.error === 'busy' && features.parallel && shown !== null && !extra?.reply_id && !extra?.session_id) return sendParallel(text, window, work);
       // Câu hỏi đã hết hạn / có người trả lời ở nơi khác → bỏ nút; trả lời sai dạng → giữ để chọn lại.
       if (extra.reply_id && ack?.error !== 'invalid_answer') resolve(extra.reply_id);
       return row(ChatRole.ERROR, errorText(ack?.error));
@@ -462,12 +470,17 @@ export function createMascotChat({
    * này tới bằng báo chủ động (`device:notify`, như việc giao trên web) nên không cần theo dõi sự kiện của nó ở đây.
    */
   async function parallelTurn(text, shown, window) {
-    const s = socket();
     row(ChatRole.USER, shown);
+    return sendParallel(text, window, workContext());
+  }
+
+  /** Gửi việc song song; dòng câu hỏi của chủ máy đã hiện sẵn. */
+  async function sendParallel(text, window, work) {
+    const s = socket();
     if (!s?.connected) return row(ChatRole.ERROR, t(MascotText.ASK_OFFLINE));
     try {
       const ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, {
-        text, request_id: `ask-par-${randomUUID()}`, parallel: true, links: true, blocks: true, ...(window ? { context: { window } } : context()), ...workContext(),
+        text, request_id: `ask-par-${randomUUID()}`, parallel: true, links: true, blocks: true, ...(window ? { context: { window } } : context()), ...work,
       });
       if (!ack?.ok) return row(ChatRole.ERROR, errorText(ack?.error));
       if (ack.session_id) noteDeviceSession(ack.session_id);
@@ -550,6 +563,20 @@ export function createMascotChat({
     // Câu chỉ nhận nút (việc chờ duyệt của kênh canh): chữ không khớp nút là câu hỏi mới, nút vẫn ở đó — không chặn ô hỏi tới khi bấm hết hàng.
     if (pending.buttonsOnly && !ids.length) return ask(answer, window);
     await turn(answer, answer, { session_id: pending.session_id, reply_id: pending.reply_id, ...(ids.length ? { option_ids: ids } : {}) }, window);
+  }
+
+  /**
+   * Câu gõ ở khung trong Explorer: thư mục đang mở = `working_dir`, tệp đang chọn đi kèm như tệp thả vào bot. Đang điền biểu mẫu thì không
+   * đính (tệp đính sẽ thành câu trả lời của trường). `reply` dựng xong gói gửi trước lần chờ đầu tiên nên trả `placeDir` về ngay được.
+   */
+  function replyAt(text, window, { folder = null, files: picked = [] } = {}) {
+    if (picked.length && !head()?.fields) attach(picked);
+    placeDir = folder;
+    try {
+      return reply(text, window);
+    } finally {
+      placeDir = null;
+    }
   }
 
   /** Bấm một nút lựa chọn (`id`), hoặc xác nhận các mục đã tích của câu chọn nhiều (`ids`). */
@@ -791,7 +818,11 @@ export function createMascotChat({
     const line = [isCustomer ? title : `${label}${title ? `: ${title}` : ''}`, text].filter(Boolean).join('\n');
     const url = safeWebUrl(payload.url) || (payload.session_id ? safeWebUrl(webUrlForSession(payload.session_id, serverUrl)) : null);
     if (payload.kind === NotifyKind.NEEDS_YOU && payload.question) setPending(payload.session_id, payload.question, line, url, payload);
-    else answerLine(payload.kind === NotifyKind.FAILED ? ChatRole.ERROR : ChatRole.ASSISTANT, line, undefined, payload, url ? { url } : {});
+    else {
+      // Báo có nguyên văn: giữ dòng đầu (nhãn + tên việc), thay phần chữ rút gọn.
+      const head = [isCustomer ? title : `${label}${title ? `: ${title}` : ''}`, payload.full].filter(Boolean).join('\n\n');
+      answerLine(payload.kind === NotifyKind.FAILED ? ChatRole.ERROR : ChatRole.ASSISTANT, line, undefined, payload.full ? { ...payload, full: head } : payload, url ? { url } : {});
+    }
     onAlert({ kind: payload.kind, text: isCustomer ? title || text : `${label}: ${text || title}`, ...(url ? { url } : {}) });
   }
 
@@ -1023,7 +1054,7 @@ export function createMascotChat({
 
   return {
     openTool, openLocal,
-    ask, reply, choose, attach, detach, setWorkDir, workDirDenied, workDir: () => workDir, cancel, newChat, onChatEvent, onNotify, onQuestionClosed, syncInbox, checkQuestions, setServerFeatures, busy: () => !!current || !!call, hasPending: () => queue.length > 0, userWindow: () => target,
+    ask, reply, replyAt, choose, attach, detach, setWorkDir, workDirDenied, workDir: () => workDir, cancel, newChat, onChatEvent, onNotify, onQuestionClosed, syncInbox, checkQuestions, setServerFeatures, busy: () => !!current || !!call, hasPending: () => queue.length > 0, userWindow: () => target,
     voiceStart, voiceAudio, voiceInterrupt, voiceStop, voiceMicLost, voiceDisconnected, onVoiceEvent, setVoiceSupported, inCall: () => !!call,
     setNotifyFreq: (val) => { const v = Number(val); if (Number.isInteger(v) && v >= 0 && v <= 2) currentNotifyFreq = v; },
     setLang: (l) => { if (l) currentLang = l; },

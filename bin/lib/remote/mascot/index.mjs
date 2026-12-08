@@ -22,6 +22,9 @@ import { MASCOT_LAYERS } from './assets.mjs';
 import { MASCOT_GLYPHS, MASCOT_PALETTE, MASCOT_PS1, MASCOT_XAML } from './hostSource.mjs';
 import { ASK_PS1 } from './askHostSource.mjs';
 import { AskCommand, MAX_ATTACH, QUESTION_ROW, safeWebUrl, VoiceCommand } from './ask.mjs';
+import { createExplorerPanel, EXPLORER_PANEL_SCRIPT, panelAsk } from './explorerPanel.mjs';
+import { EXPLORER_PANEL_PS1 } from './explorerPanelSource.mjs';
+import { NUNITO_FONTS } from './nunitoFont.mjs';
 import { hostHotkeys } from './hotkey.mjs';
 
 const ASK_HOOK = '# @ASK_HOOK';
@@ -124,6 +127,7 @@ export function requestMascotHide(file = MASCOT_HIDE_FILE) {
 export const HostEvent = Object.freeze({
   READY: 'ready', POS: 'pos', PAUSE: 'pause', RESUME: 'resume', HIDE: 'hide', OFF: 'off', ASK: 'ask', CHOOSE: 'choose', CANCEL: 'cancel', NEW_CHAT: 'new_chat', OPEN_WEBVIEW: 'open_webview', OPEN_LOCAL: 'open_local',
   DROP: 'drop', DETACH: 'detach', AWAY: 'away', BACK: 'back', NOTIFY_FREQ: 'notify_freq', HOTKEYS: 'hotkeys',
+  EXPLORER_PANEL: 'explorer_panel',
   VOICE_START: 'voice_start', VOICE_AUDIO: 'voice_audio', VOICE_INTERRUPT: 'voice_interrupt', VOICE_STOP: 'voice_stop', VOICE_MIC_LOST: 'voice_mic_lost',
 });
 const VOICE_EVENTS = new Set([HostEvent.VOICE_START, HostEvent.VOICE_AUDIO, HostEvent.VOICE_INTERRUPT, HostEvent.VOICE_STOP, HostEvent.VOICE_MIC_LOST]);
@@ -159,7 +163,11 @@ function normalizeMascotSettings(data) {
   const workDir = typeof data.work_dir === 'string' && data.work_dir ? { work_dir: data.work_dir } : {};
   const hotkey = typeof data.hotkey === 'string' && data.hotkey ? { hotkey: data.hotkey } : {};
   const chatHotkey = typeof data.chat_hotkey === 'string' && data.chat_hotkey ? { chat_hotkey: data.chat_hotkey } : {};
-  return { enabled: data.enabled !== false, ...freq, ...workDir, ...hotkey, ...chatHotkey, ...pos };
+  // Khung AIVIN trong File Explorer (explorerPanel.mjs): mặc định tắt, bật trên bảng của linh vật.
+  const explorerPanel = data.explorer_panel === true ? { explorer_panel: true } : {};
+  const explorerCollapsed = data.explorer_collapsed === true ? { explorer_collapsed: true } : {};
+  const explorerWidth = Number.isInteger(data.explorer_width) && data.explorer_width > 0 ? { explorer_width: data.explorer_width } : {};
+  return { enabled: data.enabled !== false, ...freq, ...workDir, ...hotkey, ...chatHotkey, ...explorerPanel, ...explorerCollapsed, ...explorerWidth, ...pos };
 }
 
 export function loadMascotSettings(file = MASCOT_SETTINGS_FILE) {
@@ -198,18 +206,20 @@ export function hostScript() {
 /** Tệp của cửa sổ: mã + ảnh theo dấu vân tay (đổi bản CLI → bộ mới, dọn bộ cũ); config.json (vị trí, chữ, màu) ghi mỗi lần mở. */
 export function writeHostFiles({ dir, lang, settings }) {
   const hostPs1 = hostScript();
-  const sha = createHash('sha256').update(hostPs1).update(MASCOT_XAML);
+  const sha = createHash('sha256').update(hostPs1).update(MASCOT_XAML).update(EXPLORER_PANEL_PS1);
   for (const body of Object.values(MASCOT_LAYERS)) sha.update(body);
   const hash = sha.digest('hex').slice(0, 12);
   const home = path.join(dir, hash);
   fs.mkdirSync(home, { recursive: true });
-  const files = { 'host.ps1': hostPs1, 'mascot.xaml': MASCOT_XAML };
+  const files = { 'host.ps1': hostPs1, 'mascot.xaml': MASCOT_XAML, [EXPLORER_PANEL_SCRIPT]: EXPLORER_PANEL_PS1 };
   for (const [name, body] of Object.entries(files)) if (!fs.existsSync(path.join(home, name))) fs.writeFileSync(path.join(home, name), body);
   for (const [name, body] of Object.entries(MASCOT_LAYERS)) if (!fs.existsSync(path.join(home, name))) fs.writeFileSync(path.join(home, name), Buffer.from(body, 'base64'));
+  for (const [name, body] of Object.entries(NUNITO_FONTS)) if (!fs.existsSync(path.join(home, name))) fs.writeFileSync(path.join(home, name), Buffer.from(body, 'base64'));
   if (!fs.existsSync(path.join(home, 'logo.png'))) fs.writeFileSync(path.join(home, 'logo.png'), Buffer.from(AIVIN_LOGO_PNG_BASE64, 'base64'));
   fs.writeFileSync(path.join(home, 'config.json'), JSON.stringify({
     strings: windowStrings(lang), palette: MASCOT_PALETTE, glyphs: MASCOT_GLYPHS, x: settings.x ?? null, y: settings.y ?? null, max_files: MAX_ATTACH,
-    notify_freq: settings.notify_freq ?? 1, hotkeys: hostHotkeys(settings.hotkey, settings.chat_hotkey),
+    notify_freq: settings.notify_freq ?? 1, hotkeys: hostHotkeys(settings.hotkey, settings.chat_hotkey), explorer_panel: settings.explorer_panel === true,
+    explorer_collapsed: settings.explorer_collapsed === true, explorer_width: settings.explorer_width ?? null,
   }));
   for (const name of fs.readdirSync(dir)) {
     if (name !== hash && /^[0-9a-f]{12}$/.test(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
@@ -240,7 +250,7 @@ export function userWindow(w) {
  */
 export function createMascot({
   enabled = true, platform = process.platform, env = process.env, lang: preferredLang, onPause = () => {}, onResume = () => {}, say = () => {},
-  onAsk = () => {}, onVoice = () => {}, onChoose = () => {}, onCancel = () => {}, onNewChat = () => {}, onOpenTool = () => {}, onOpenLocal = () => {}, onDrop = () => {}, onWorkFolder = () => {}, onDetach = () => {}, onNotifyFreq = () => {},
+  onAsk = () => {}, onPlaceAsk = () => {}, onSuggest = async () => null, onVoice = () => {}, onChoose = () => {}, onCancel = () => {}, onNewChat = () => {}, onOpenTool = () => {}, onOpenLocal = () => {}, onDrop = () => {}, onWorkFolder = () => {}, onDetach = () => {}, onNotifyFreq = () => {},
   spawnImpl = spawn, dir = MASCOT_DIR, settingsFile = MASCOT_SETTINGS_FILE, showFile = MASCOT_SHOW_FILE, hideFile = MASCOT_HIDE_FILE, voiceFile = MASCOT_VOICE_FILE, hotkeysFile = MASCOT_HOTKEYS_FILE,
   attachDir = MASCOT_ATTACH_DIR, now = Date.now, timers = { setTimeout, clearTimeout },
   thinkMs = THINK_MS, resultMs = RESULT_MS, mainThrottleMs = MAIN_THROTTLE_MS, offlineGraceMs = OFFLINE_GRACE_MS, restartDelaysMs = RESTART_DELAYS_MS, awayWaveMs = AWAY_WAVE_MS,
@@ -277,7 +287,31 @@ export function createMascot({
   let langRebuild = false;
   // Đang dựng lại cửa sổ có chủ đích (đổi ngôn ngữ): cửa sổ cũ đóng thì mở ngay, không tính là lần chết / không giãn thời gian thử lại.
   let rebuilding = false;
+  // Khung trong Explorer: cùng cuộc trò chuyện với ô hỏi, cửa sổ riêng (chạy cả khi linh vật đang ẩn).
+  const panel = createExplorerPanel({
+    env, spawnImpl, say,
+    suggest: (files) => onSuggest(files, currentLang),
+    home: () => writeHostFiles({ dir, lang: currentLang, settings: loadMascotSettings(settingsFile) }),
+    onEvent: (msg) => {
+      if (msg.t === 'collapsed') {
+        try { saveMascotSettings({ explorer_collapsed: msg.on === true }, settingsFile); } catch { /* chỉ không nhớ qua lần khởi động sau */ }
+        return undefined;
+      }
+      if (msg.t === 'width') {
+        if (Number.isInteger(msg.width) && msg.width > 0) {
+          try { saveMascotSettings({ explorer_width: msg.width }, settingsFile); } catch { /* chỉ không nhớ qua lần khởi động sau */ }
+        }
+        return undefined;
+      }
+      if (msg.t === HostEvent.ASK) {
+        const ask = panelAsk(msg, MAX_ATTACH);
+        return ask && onPlaceAsk(ask.text, userWindow(ask.window), ask.place);
+      }
+      if ([HostEvent.CHOOSE, HostEvent.CANCEL, HostEvent.NEW_CHAT, HostEvent.OPEN_LOCAL, HostEvent.OPEN_WEBVIEW].includes(msg.t)) onEvent(msg);
+    },
+  });
   const send = (msg) => {
+    panel.chat(msg);
     if (msg.t === HostCommand.STATE) lastState = msg;
     if (msg.t === HostCommand.MAIN) lastMain = msg;
     if (msg.t === AskCommand.CHAT && String(msg.id || '').startsWith(QUESTION_ROW)) lastQuestion = msg;
@@ -339,6 +373,10 @@ export function createMascot({
     if (msg.t === HostEvent.PAUSE) return onPause();
     if (msg.t === HostEvent.RESUME) return onResume();
     if (msg.t === HostEvent.HOTKEYS) return writeHotkeys(msg);
+    if (msg.t === HostEvent.EXPLORER_PANEL) {
+      try { saveMascotSettings({ explorer_panel: msg.on === true }, settingsFile); } catch { /* bật trong phiên này vẫn được */ }
+      return panel.set(msg.on === true);
+    }
     if (msg.t === HostEvent.HIDE) { hiddenUntilWork = true; return; }
     // Ô hỏi: chủ máy gõ / nói với bot → daemon gửi lên Aivin (ask.mjs).
     if (msg.t === HostEvent.ASK && typeof msg.text === 'string') return onAsk(msg.text, userWindow(msg.window));
@@ -519,6 +557,7 @@ export function createMascot({
     timers.clearTimeout(resultTimer);
     timers.clearTimeout(mainTimer);
     timers.clearTimeout(offlineTimer);
+    panel.close();
     quitHost();
   }
 
@@ -611,6 +650,7 @@ export function createMascot({
   };
 
   start();
+  panel.set(loadMascotSettings(settingsFile).explorer_panel === true);
 
   return {
     enabled: true,

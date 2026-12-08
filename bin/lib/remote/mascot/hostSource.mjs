@@ -94,18 +94,18 @@ const SHADOW = '<DropShadowEffect BlurRadius="24" ShadowDepth="6" Direction="270
 /** Biểu tượng nét (Path) cho ô hỏi: mic (thân + vòng + chân), gửi (mũi tên giấy). */
 const ICON_MIC = 'M12,3 A3,3 0 0 1 15,6 L15,12 A3,3 0 0 1 9,12 L9,6 A3,3 0 0 1 12,3 Z M5,11 A7,7 0 0 0 19,11 M12,18 L12,21';
 /** Gửi: mũi tên lên (nét). */
-const ICON_SEND_UP = 'M12,20 L12,5 M5,11 L12,4 L19,11';
+export const ICON_SEND_UP ='M12,20 L12,5 M5,11 L12,4 L19,11';
 /** Kep giay: nut chon tep tren may ngay trong o hoi (14/11/2026) - Lucide `paperclip`. */
 const ICON_CLIP = 'M13.234 20.252 21 12.3M16 6l-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486';
 /** Dau x nho, mo, goc phai tren o hoi (14/11/2026). */
-const ICON_CLOSE_X = 'M1,1 L9,9 M9,1 L1,9';
+export const ICON_CLOSE_X ='M1,1 L9,9 M9,1 L1,9';
 /** Chat mới (nút trên bảng): bong bóng chat có dấu cộng (nét). */
 /** Tắt (nút tắt linh vật): vòng nguồn hở trên + vạch. */
 const ICON_POWER = 'M12,3 L12,11 M7.05,6.05 A7,7 0 1 0 16.95,6.05';
 const OFF_RED = '#F53F3F';
-const ICON_NEW_CHAT = 'M5,4 L19,4 A2,2 0 0 1 21,6 L21,15 A2,2 0 0 1 19,17 L10,17 L6,20.5 L6,17 L5,17 A2,2 0 0 1 3,15 L3,6 A2,2 0 0 1 5,4 Z M12,7.5 L12,13.5 M9,10.5 L15,10.5';
+export const ICON_NEW_CHAT ='M5,4 L19,4 A2,2 0 0 1 21,6 L21,15 A2,2 0 0 1 19,17 L10,17 L6,20.5 L6,17 L5,17 A2,2 0 0 1 3,15 L3,6 A2,2 0 0 1 5,4 Z M12,7.5 L12,13.5 M9,10.5 L15,10.5';
 /** Viền ô hỏi: pastel hồng → tím nhạt → xanh nhạt (theo ô nhập của FE), khép vòng để xoay không bị nối gãy. */
-const ASK_GLOW_STOPS = [['#F9A8D4', 0], ['#C4B5FD', 0.3], ['#93C5FD', 0.58], ['#A5F3FC', 0.8], ['#F9A8D4', 1]]
+export const ASK_GLOW_STOPS =[['#F9A8D4', 0], ['#C4B5FD', 0.3], ['#93C5FD', 0.58], ['#A5F3FC', 0.8], ['#F9A8D4', 1]]
   .map(([color, offset]) => `<GradientStop Color="${color}" Offset="${offset}"/>`).join('');
 /** Nút của ô hỏi: nền tím nhạt, biểu tượng tím (ghi âm: nền đỏ nhạt, biểu tượng đỏ). Dùng cả ở askHostSource.mjs. */
 export const ASK_BTN = Object.freeze({ bg: '#EEF0FF', icon: '#8B7CF6', recBg: '#FEE2E2', recIcon: '#EF4444' });
@@ -222,6 +222,9 @@ ${[0, 1, 2].map((i) => `      <Border x:Name="NotifyStep${i}" Tag="${i}" Backgro
      </UniformGrid>
     </Grid>
     <TextBlock x:Name="NotifyFreqValue" DockPanel.Dock="Top" Margin="2,6,6,6" FontSize="11" Foreground="${B.muted}" TextWrapping="Wrap"/>
+    <!-- Bật / tắt khung AIVIN trong File Explorer (explorerPanel.mjs). -->
+    <Button x:Name="ExplorerBtn" DockPanel.Dock="Bottom" Style="{StaticResource Btn}" Height="28" FontSize="12" Padding="10,0" Margin="0,8,6,0" Background="White" Foreground="${B.ink}"
+            BorderBrush="#C9CDD4" BorderThickness="1" Tag="#0F000000"/>
     <!-- Hàng nút: phiên chat mới (nút chính); "Cho AI làm tiếp" chỉ hiện khi AI đang tạm dừng (dừng bằng aivin remote pause); tắt linh vật (đỏ). -->
     <DockPanel DockPanel.Dock="Bottom" Margin="0,12,6,0" LastChildFill="False">
      <Button x:Name="NewChatBtn" Style="{StaticResource Btn}" Height="28" FontSize="12" Padding="9,0,11,0" Background="${B.brand}" Foreground="White"

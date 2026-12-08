@@ -467,7 +467,7 @@ export function createLocalLlm({
     const effort = args.effort ? String(args.effort) : '';
     if (effort && !EFFORTS.includes(effort)) throw invalid(`effort must be one of: ${EFFORTS.join(', ')}`);
     const images = cleanLocalImages(args.images);
-    if (images?.length && adapter.kind !== 'http') {
+    if ((images?.length || args.image_data?.length) && adapter.kind !== 'http') {
       throw invalid('images are only supported via LightCode');
     }
     return { adapter, model, effort, images };
@@ -512,6 +512,7 @@ export function createLocalLlm({
           ...(Array.isArray(args.messages) ? { messages: args.messages } : {}),
           ...(args.json_schema ? { json_schema: args.json_schema } : {}),
           ...(Array.isArray(args.images) && args.images.length ? { images: args.images } : {}),
+          ...(Array.isArray(args.image_data) && args.image_data.length ? { image_data: args.image_data } : {}),
           ...(args.tier ? { tier: String(args.tier) } : {}),
           ...(args.provider && args.provider !== 'auto' ? { provider: String(args.provider) } : {}),
           ...(args.effort ? { effort: String(args.effort) } : {}),
@@ -776,6 +777,7 @@ export function buildLocalLlmTools(llm) {
         messages: { type: 'array', description: 'history: [{role: user|assistant, content}] — the last user message is the request when prompt is empty' },
         json_schema: { type: 'object', description: 'JSON Schema the answer must match' },
         images: { type: 'array', items: { type: 'string' }, description: 'optional local image file paths (max 4, .png/.jpg/.webp/.gif, <=10 MB each; LightCode only)' },
+        image_data: { type: 'array', items: { type: 'object' }, description: 'optional images sent with the request: [{mime, data(base64)}] (LightCode only)' },
         model: str('model of that agent (claude: opus | sonnet | haiku…; codex: gpt-…; antigravity: gemini-…, effort picks the variant)'),
         tier: str('nano | light | medium | code | hard | xhard (used when routing via LightCode)'),
         effort: str(EFFORTS.join(' | ')),

@@ -15,6 +15,8 @@ import { DeviceToolError, resolveEntryInRoots } from './sandbox.mjs';
 const DAY_MS = 86_400_000;
 const GROUP_RE = /[^A-Za-z0-9_-]/g;
 const CLEANUP_EVERY_MS = 6 * 3600_000;
+/** Tệp đang bị chương trình khác giữ (Word / Excel đang mở) — đóng lại rồi hoàn tác tiếp được. */
+const LOCKED_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
 export const UndoItem = Object.freeze({
   /** Ghi đè / sửa tệp: bản cũ ở `backup`. */
@@ -144,6 +146,7 @@ export function createUndoStore({
     for (const r of readJournal()) {
       const g = groups.get(r.group) || { group: r.group, ops: {}, items: 0, first_at: r.at, last_at: r.at, undone: false, samples: [] };
       if (r.undone) { g.undone = true; groups.set(r.group, g); continue; }
+      if (r.remaining) { g.items = r.remaining.length; groups.set(r.group, g); continue; }
       g.ops[r.op] = (g.ops[r.op] || 0) + 1;
       g.items += r.items?.length || 0;
       g.last_at = Math.max(g.last_at, r.at);
@@ -154,21 +157,29 @@ export function createUndoStore({
       .map((g) => ({ ...g, first_at: new Date(g.first_at).toISOString(), last_at: new Date(g.last_at).toISOString() }));
   }
 
+  /** Mục còn phải hoàn tác của nhóm (theo thứ tự làm). Lần hoàn tác dở để lại `remaining` thay cho mọi mục trước đó. */
+  function pendingItems(records, group) {
+    let items = [];
+    for (const r of records) if (r.group === group && !r.undone) items = r.remaining ? [...r.remaining] : items.concat(r.items || []);
+    return items;
+  }
+
   /**
    * Hoàn tác cả nhóm theo thứ tự ngược. Mỗi mục trả về đúng chỗ cũ — chỉ khi chỗ đó còn trong vùng được phép (`roots` hiện tại) và không
    * bị một tệp khác chiếm (không đè thứ người dùng tạo sau). Tệp bị thay bởi bản cũ / tệp AI tạo ra được chuyển vào thùng rác của kho,
-   * không xoá — hoàn tác cũng hoàn tác được.
+   * không xoá — hoàn tác cũng hoàn tác được. Tệp đang bị khoá thì mục đó còn lại để hoàn tác lần sau.
    */
   async function undo(group, roots) {
     const records = readJournal();
     const target = group ? safeGroup(group) : history(1).find((g) => !g.undone)?.group;
     if (!target) throw new DeviceToolError(DeviceErrorCode.NOT_FOUND, 'Nothing to undo');
     if (records.some((r) => r.group === target && r.undone)) throw new DeviceToolError(DeviceErrorCode.INVALID_ARGS, `Group ${target} was already undone`);
-    const items = records.filter((r) => r.group === target && !r.undone).flatMap((r) => r.items || []).reverse();
+    const items = pendingItems(records, target).reverse();
     if (!items.length) throw new DeviceToolError(DeviceErrorCode.NOT_FOUND, `No changes recorded for group ${target}`);
     const redo = begin(`${target}-undo`, 'undo');
     const done = [];
     const skipped = [];
+    const locked = [];
     const inRoots = (p) => { try { resolveEntryInRoots(roots, p); return true; } catch { return false; } };
     for (const it of items) {
       try {
@@ -202,11 +213,13 @@ export function createUndoStore({
         }
       } catch (e) {
         skipped.push({ path: it.path || it.to, reason: e.message });
+        if (LOCKED_CODES.has(e.code)) locked.push(it);
       }
     }
     redo.commit();
-    append({ group: target, undone: true, at: Date.now() });
-    return { group: target, undone: done.length, skipped, changes: done.slice(0, 50) };
+    append(locked.length ? { group: target, remaining: locked.reverse(), at: Date.now() } : { group: target, undone: true, at: Date.now() });
+    const retry = locked.length ? { can_retry: true, hint: 'Some files are open in another program. Ask the user to close them, then undo this group again.' } : {};
+    return { group: target, undone: done.length, skipped, changes: done.slice(0, 50), ...retry };
   }
 
   /** Dọn: nhóm quá hạn, rồi nhóm cũ nhất tới khi tổng dung lượng dưới trần. Nhật ký giữ dòng của nhóm còn lại. */

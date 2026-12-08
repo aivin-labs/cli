@@ -26,6 +26,7 @@ import { DeviceToolError, fullAccessRoots, isRemotePaused, setRemotePaused } fro
 import { createMascot, HostEvent as MascotHostEvent, loadMascotSettings, saveMascotSettings } from './mascot/index.mjs';
 import { createMascotChat } from './mascot/ask.mjs';
 import { mascotLang } from './mascot/strings.mjs';
+import { createExplorerSuggester } from './mascot/explorerSuggest.mjs';
 import { refreshDesktopIntegration } from './desktop/index.mjs';
 import { WORK_FOLDER_CONFIRM_SEC, WorkFolderStatus, isAllowedWorkFolder, resolveWorkFolder, withExtraRoots, workFolderConfirmText } from './workFolder.mjs';
 import { showOSNotification } from './notify.mjs';
@@ -425,7 +426,7 @@ export async function startRemoteClient(options = {}) {
     if (agents.length) {
       const ids = agents.map((a) => a.id);
       const accounts = multiUser ? undefined : localLlmAccounts(ids);
-      profile.local_llm = { provider: ids[0], agents: ids, ...(accounts ? { accounts } : {}), ...(multiUser ? { per_member: true } : {}) };
+      profile.local_llm = { provider: ids[0], agents: ids, image_data: true, ...(multiUser ? {} : { image_gen: true }), ...(accounts ? { accounts } : {}), ...(multiUser ? { per_member: true } : {}) };
       lightcodeLlmSent = ids.includes('lightcode');
     } else {
       delete profile.local_llm;
@@ -461,18 +462,30 @@ export async function startRemoteClient(options = {}) {
     say(chalk.cyan(`   Đã cho phép thêm thư mục: ${dir}`));
     void announceProfile?.();
   };
-  const chooseWorkFolder = async (dir) => {
+  /** Thư mục dùng được (ngoài quyền thì hỏi chủ máy trước) → đường dẫn đầy đủ, không thì null + báo trong ô hỏi. */
+  const allowWorkFolder = async (dir) => {
     const res = await resolveWorkFolder(dir, {
       roots,
       confirm: async (folder) => (await confirmer.ask({ ...workFolderConfirmText(folder, mascotLang(process.env, process.platform, creds?.lang)), timeoutSec: WORK_FOLDER_CONFIRM_SEC })) === ConfirmResult.ALLOW,
     });
-    if (res.status === WorkFolderStatus.DENIED) return void mascotChat?.workDirDenied(res.path);
+    if (res.status === WorkFolderStatus.DENIED) { mascotChat?.workDirDenied(res.path); return null; }
     if (res.status === WorkFolderStatus.NEEDS_ROOT) grantRoot(res.path);
-    applyWorkDir(res.path);
+    return res.path;
+  };
+  const chooseWorkFolder = async (dir) => {
+    const allowed = await allowWorkFolder(dir);
+    if (allowed) applyWorkDir(allowed);
+  };
+  /** Câu gõ ở khung trong Explorer: kèm thư mục đang mở + tệp đang chọn. */
+  const askAtPlace = async (text, window, place) => {
+    const folder = place.folder ? await allowWorkFolder(place.folder) : null;
+    if (place.folder && !folder) return;
+    await mascotChat?.replyAt(text, window, { ...place, folder });
   };
   // Linh vật trên màn hình (mascot/): việc chính đang làm + nhật ký chi tiết; nút tạm dừng = công tắc ngắt. Máy tính tổ chức: không có.
   const mascot = createMascot({
     enabled: !multiUser && options.mascot !== false && process.env.AIVIN_MASCOT !== '0', lang: creds?.lang,
+    onSuggest: createExplorerSuggester({ serverUrl, roots, deviceToken: () => creds.device_token }),
     // Nút tạm dừng trên linh vật: hiệu lực ngay (huỷ việc, dừng xem màn hình), không chờ lượt kiểm định kỳ.
     onPause: () => { setRemotePaused(true); checkPauseNow(); },
     onResume: () => { setRemotePaused(false); checkPauseNow(); },
@@ -480,6 +493,7 @@ export async function startRemoteClient(options = {}) {
     // Ô hỏi của linh vật: gõ / nói → lượt chat trên Aivin qua socket của máy (mascot/ask.mjs, dựng sau khi có socket).
     // Gõ khi Aivin đang hỏi lại → là câu trả lời; nút lựa chọn → trả lời đúng lựa chọn đó.
     onAsk: (text, window) => { void mascotChat?.reply(text, window); },
+    onPlaceAsk: (text, window, place) => { void askAtPlace(text, window, place).catch((e) => say(chalk.yellow(`⚠️  Không gửi được câu từ khung trong Explorer:${e?.message || e}`))); },
     onChoose: (id) => { void mascotChat?.choose(id); },
     onCancel: () => { void mascotChat?.cancel(); },
     onNewChat: () => { void mascotChat?.newChat(); },

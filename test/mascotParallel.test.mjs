@@ -33,6 +33,20 @@ test('04/11/2026 — BE có chat_parallel: câu mới lúc lượt trước còn
   assert.equal(chat.busy(), false);
 });
 
+test('Bot vừa khởi động lại, BE còn chạy lượt trước (busy): gửi lại song song, không hiện lỗi, không lặp câu hỏi', async () => {
+  const sent = [];
+  const emitted = [];
+  const socket = { connected: true, timeout() { return this; }, async emitWithAck(event, payload) { emitted.push(payload); return payload.parallel ? { ok: true, session_id: 'sp' } : { ok: false, error: 'busy' }; } };
+  const chat = createMascotChat({ socket: () => socket, send: (c) => sent.push(c), lang: 'vi' });
+  chat.setServerFeatures(['chat_parallel']);
+  await chat.replyAt('Xem ảnh này', null, { folder: 'D:/anh' });
+  assert.equal(emitted[1].parallel, true);
+  assert.equal(emitted[1].working_dir, 'D:/anh');
+  assert.equal(sent.filter((c) => c.t === AskCommand.CHAT && c.role === ChatRole.USER).length, 1);
+  assert.equal(sent.some((c) => c.role === ChatRole.ERROR), false);
+  assert.equal(chat.busy(), false);
+});
+
 test('BE cũ (không có chat_parallel): vẫn báo bận như trước, không gửi', async () => {
   const { chat, emitted } = setup(['inbox']);
   await chat.ask('câu 1');

@@ -67,11 +67,11 @@ const ALWAYS_RISKY_REASON = {
  * Công cụ NỘI BỘ (BE tự gọi, Planner không thấy) mà vẫn ghi tệp lên máy — xét rủi ro / hỏi xác nhận như `fs.write`, không được miễn như các
  * công cụ nội bộ khác (đọc khúc tệp, ghi nhớ, báo…) (02/11/2026).
  */
-const INTERNAL_WRITE_TOOLS = new Set(['fs.download']);
+const INTERNAL_WRITE_TOOLS = new Set(['fs.download', 'llm.image']);
 
 /** Công cụ ghi tệp → tham số chứa đường ĐÍCH (`fs.move_many`: `moves[].to`). */
 const WRITE_TARGET_ARGS = Object.freeze({
-  'fs.write': 'path', 'fs.edit': 'path', 'fs.download': 'path', 'fs.copy': 'destinationPath', 'fs.move': 'destinationPath',
+  'llm.image': 'destinationPath', 'fs.write': 'path', 'fs.edit': 'path', 'fs.download': 'path', 'fs.copy': 'destinationPath', 'fs.move': 'destinationPath',
 });
 
 /**

@@ -131,6 +131,11 @@ function PickFiles {
 # "New chat" on the activity panel: the daemon opens a new chat on the server and sends chat_clear; the ask box opens for the first line.
 (E 'NewChatText').Text = $T.new_chat; (E 'NewChatBtn').ToolTip = $T.new_chat_tip
 (E 'NewChatBtn').Add_Click({ Send @{ t = 'new_chat' }; OpenAsk })
+# AIVIN panel beside File Explorer: the daemon runs it; this button only flips the setting.
+$script:explorerOn = [bool]$cfg.explorer_panel
+function SyncExplorerBtn { (E 'ExplorerBtn').Content = if ($script:explorerOn) { $T.panel_turn_off } else { $T.panel_turn_on } }
+SyncExplorerBtn
+(E 'ExplorerBtn').Add_Click({ $script:explorerOn = -not $script:explorerOn; SyncExplorerBtn; Send @{ t = 'explorer_panel'; on = $script:explorerOn } })
 
 function AskShow($name) {
   $script:bubbleTimer.Stop(); (E 'Bubble').Visibility = 'Collapsed'; (E 'Bubble').Opacity = 0
