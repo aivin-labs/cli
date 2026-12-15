@@ -207,11 +207,11 @@ export const NPM_SETUP_RETRY_MS = 2 * 60_000;
 export async function waitForNpmTrustedPublisher(tag, job, {
   repo, gh, sleep, openUrl, settingsUrl, log = console.log, now = Date.now, waitMs = NPM_SETUP_WAIT_MS, retryMs = NPM_SETUP_RETRY_MS, rerunOpts = {},
 }) {
-  log(`Mo trinh duyet: ${settingsUrl}`);
+  log(`Trang khai Trusted publisher: ${settingsUrl}`);
   log('  -> Dang nhap npm (tai khoan to chuc aivin-labs), Settings -> Trusted publishing -> GitHub Actions:');
   log(`     owner/repo = ${repo}, workflow = release.yml, environment de trong, TICK "npm publish", bam Save.`);
   log(`  Script tu chay lai job ${job} moi ${Math.round(retryMs / 60_000)} phut, toi da ${Math.round(waitMs / 60_000)} phut.`);
-  try { openUrl(settingsUrl); } catch (e) { log(`Khong mo duoc trinh duyet (${e?.message || e}) - tu mo link tren.`); }
+  try { openUrl(settingsUrl); log('Da gui lenh mo trinh duyet mac dinh; neu khong thay tab moi thi tu mo link tren.'); } catch (e) { log(`Khong mo duoc trinh duyet (${e?.message || e}) - tu mo link tren.`); }
   const startedAt = now();
   let state = 'failed';
   for (let attempt = 1; ; attempt++) {
