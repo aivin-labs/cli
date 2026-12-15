@@ -134,7 +134,7 @@ const MAX_PENDING = 20;
  */
 export function createMascotChat({
   socket, send, lang, timers = { setTimeout, clearTimeout }, now = Date.now, onAlert = () => {}, onPending = () => {}, micBusy = () => false, onWorkDir = () => {},
-  serverUrl = '', notifyFreq = 1, fetchImage = (url) => fetchMascotImage(url, { serverUrl }), renderDiagramImage = (source) => renderDiagram(source), openToolWindow = openWebview,
+  serverUrl = '', notifyFreq = 1, surface = null, notices = true, fetchImage = (url) => fetchMascotImage(url, { serverUrl }), renderDiagramImage = (source) => renderDiagram(source), openToolWindow = openWebview,
 }) {
   let currentLang = lang || 'vi';
   const t = (key, vars) => mascotText(currentLang, key, vars);
@@ -149,6 +149,8 @@ export function createMascotChat({
     if (deviceSessions.size > SEEN_NOTIFY_MAX) deviceSessions.delete(deviceSessions.values().next().value);
   };
   /** Năng lực BE (ack của HELLO, `setServerFeatures`): hộp báo + kiểm câu hỏi, dừng lượt, chat mới. */
+  /** Nơi gửi câu (`surface` của BE): có thì BE dùng phiên + lượt chạy riêng, không lẫn với ô hỏi của linh vật. */
+  const surfaceField = () => (surface ? { surface } : {});
   const features = { inbox: false, cancel: false, newChat: false, parallel: false };
   /** Câu hỏi đang chờ theo thứ tự đến: `{ session_id, reply_id, kind, options, text }`; đầu hàng = câu đang có nút. */
   const queue = [];
@@ -444,7 +446,7 @@ export function createMascotChat({
     let ack;
     try {
       // `stream`: xin chữ chạy của câu trả lời (`delta`); `links` / `blocks`: hiện được nút mở link, bảng, thẻ, ảnh — BE cũ bỏ qua các trường này.
-      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, { text, request_id: current, stream: true, links: true, blocks: true, ...context(), ...work, ...extra });
+      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, { text, request_id: current, stream: true, links: true, blocks: true, ...surfaceField(), ...context(), ...work, ...extra });
       if (ack?.session_id) { currentSessionId = ack.session_id; noteDeviceSession(ack.session_id); }
     } catch (e) {
       answering = null;
@@ -480,7 +482,7 @@ export function createMascotChat({
     if (!s?.connected) return row(ChatRole.ERROR, t(MascotText.ASK_OFFLINE));
     try {
       const ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT, {
-        text, request_id: `ask-par-${randomUUID()}`, parallel: true, links: true, blocks: true, ...(window ? { context: { window } } : context()), ...work,
+        text, request_id: `ask-par-${randomUUID()}`, parallel: true, links: true, blocks: true, ...surfaceField(), ...(window ? { context: { window } } : context()), ...work,
       });
       if (!ack?.ok) return row(ChatRole.ERROR, errorText(ack?.error));
       if (ack.session_id) noteDeviceSession(ack.session_id);
@@ -592,7 +594,9 @@ export function createMascotChat({
   /** Sự kiện của lượt đang hỏi (sự kiện của câu cũ / máy khác cùng phòng bị bỏ qua). */
   function onChatEvent(payload) {
     if (!payload) return;
-    if (payload.session_id) currentSessionId = payload.session_id;
+    const mine = payload.request_id === current || (stale && payload.request_id === stale);
+    // Sự kiện của lượt thuộc nơi khác (khung Explorer dùng chung socket) không đổi phiên hiện tại của chat này.
+    if (mine && payload.session_id) currentSessionId = payload.session_id;
     if (stale && payload.request_id === stale && stale !== current) return lateEvent(payload);
     if (payload.request_id !== current) return;
     noteDeviceSession(payload.session_id);
@@ -664,7 +668,7 @@ export function createMascotChat({
   function setServerFeatures(list) {
     const has = (f) => Array.isArray(list) && list.includes(f);
     voiceSupported = has(ServerFeature.VOICE);
-    features.inbox = has(ServerFeature.INBOX);
+    features.inbox = notices && has(ServerFeature.INBOX);
     features.cancel = has(ServerFeature.CHAT_CANCEL);
     features.newChat = has(ServerFeature.CHAT_NEW);
     features.parallel = has(ServerFeature.CHAT_PARALLEL);
@@ -681,7 +685,7 @@ export function createMascotChat({
     if (!features.newChat) return send({ t: AskCommand.STATUS, text: t(MascotText.ASK_ERR_UNSUPPORTED) });
     let ack;
     try {
-      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT_NEW, {});
+      ack = await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT_NEW, surfaceField());
     } catch (e) {
       return send({ t: AskCommand.STATUS, text: failedSend(e) });
     }
@@ -779,7 +783,7 @@ export function createMascotChat({
     const s = socket();
     if (!current || !features.cancel || !s?.connected) return;
     try {
-      await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT_CANCEL, { request_id: current });
+      await s.timeout(ACK_TIMEOUT_MS).emitWithAck(DeviceEvent.CHAT_CANCEL, { request_id: current, ...surfaceField() });
     } catch { /* lượt vẫn kết thúc bằng sự kiện của BE, hoặc hết giờ im lặng */ }
   }
 

@@ -114,11 +114,18 @@ function loadFromDir(dir, log = () => {}) {
   }
 }
 
+/** Chờ tối đa `ms` cho `promise`; hết hạn thì trả `undefined` (promise vẫn chạy tiếp ở nền). */
+function waitUpTo(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
 /**
- * Nạp runtime: node_modules → bản đã tải → (chưa có) tải nền một lần rồi trả `null` cho lần này (phiên đầu chạy JPEG, phiên sau có
- * WebRTC). `AIVIN_NO_WRTC_DOWNLOAD=1` tắt việc tải.
+ * Nạp runtime: node_modules → bản đã tải → (chưa có) tải một lần và CHỜ tối đa `installWaitMs` để phiên đang mở vẫn có video ngay;
+ * quá hạn / tải hỏng → `null` (phiên chạy JPEG, tải vẫn tiếp tục nền cho phiên sau). `AIVIN_NO_WRTC_DOWNLOAD=1` tắt việc tải.
  */
-export function createWebRtcRuntimeLoader({ home = REMOTE_CONFIG_DIR, importNpm = () => import('@roamhq/wrtc'), install = installRuntime, log = () => {} } = {}) {
+export function createWebRtcRuntimeLoader({ home = REMOTE_CONFIG_DIR, importNpm = () => import('@roamhq/wrtc'), install = installRuntime, log = () => {}, installWaitMs = 25_000 } = {}) {
   let installing = null;
   return async function loadWebRtcRuntime() {
     // Bản một tệp: Bun đã gói phần JS của wrtc nhưng không có tệp native — lần nhập đầu ném lỗi, lần sau trả module RỖNG (đo 02/11/2026).
@@ -130,8 +137,11 @@ export function createWebRtcRuntimeLoader({ home = REMOTE_CONFIG_DIR, importNpm 
     if (cached) return cached;
     if (process.env.AIVIN_NO_WRTC_DOWNLOAD === '1' || !runtimePackages()) return null;
     installing ||= install({ home })
-      .then((ok) => { if (ok) log('WebRTC runtime đã tải — lần xem màn hình sau dùng video trực tiếp'); })
-      .catch((e) => { log(`Không tải được WebRTC runtime: ${e?.message || e} — xem màn hình dùng ảnh JPEG`); installing = null; });
+      .then((ok) => { if (ok) log('WebRTC runtime đã tải xong'); return ok; })
+      .catch((e) => { log(`Không tải được WebRTC runtime: ${e?.message || e} — xem màn hình dùng ảnh JPEG`); installing = null; return false; });
+    const installed = await waitUpTo(installing, installWaitMs);
+    if (installed) return loadFromDir(runtimeDir(home), log);
+    if (installed === undefined) log(`WebRTC runtime chưa tải xong sau ${installWaitMs} ms — phiên này dùng ảnh JPEG`);
     return null;
   };
 }

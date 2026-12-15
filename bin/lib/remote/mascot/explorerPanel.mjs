@@ -7,8 +7,8 @@ import { fetchMascotImage } from './images.mjs';
 import { localImages, markdownImages, parseMarkdown } from './markdown.mjs';
 
 /**
- * Khung AIVIN bên trong File Explorer, phía daemon: chạy cửa sổ (explorerPanelSource.mjs) khi chủ máy bật, chép cho nó mọi lệnh chat của ô hỏi —
- * một cuộc trò chuyện, hai chỗ xem. Giữ bản chép (dòng theo id, nút, bận) cả khi khung đang tắt: bật lên là thấy hội thoại đang dở.
+ * Khung AIVIN bên trong File Explorer, phía daemon: chạy cửa sổ (explorerPanelSource.mjs) khi chủ máy bật, chép cho nó mọi lệnh chat của chat riêng của khung —
+ * cuộc trò chuyện riêng của khung (không chung phiên với ô hỏi của linh vật). Giữ bản chép (dòng theo id, nút, bận) cả khi khung đang tắt: bật lên là thấy hội thoại đang dở.
  */
 export const EXPLORER_PANEL_SCRIPT = 'explorer.ps1';
 const KEEP_ROWS = 40;

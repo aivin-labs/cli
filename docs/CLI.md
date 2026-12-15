@@ -1684,3 +1684,23 @@ not something you're expected to set by hand.
 - [MANIFEST.md (sdk repo)](https://github.com/aivin-labs/AIVIN-SDK/blob/main/docs/MANIFEST.md) - every `manifest.json` field, including MCP proxy plugins
 - [PLUGIN_DEVELOPMENT_GUIDE.md (sdk repo)](https://github.com/aivin-labs/AIVIN-SDK/blob/main/docs/PLUGIN_DEVELOPMENT_GUIDE.md) - writing and testing a handler
 - [SDK.md (sdk repo)](https://github.com/aivin-labs/AIVIN-SDK/blob/main/docs/SDK.md) - everything the SDK exposes inside `main()`
+
+## `aivin automation`
+
+Set up a scheduled AIVIN task in reviewable steps. All subcommands accept `--json`. Requires a server that has these routes — an older
+server answers "does not support \`aivin automation\` yet" and nothing is created or sent.
+
+```bash
+aivin automation draft --project <id> --ref <your-key> --prompt "..." [--schedule "..."] [--facts-key <key>] [--workspace <id>] [--agent <id>]
+aivin automation get <id>
+aivin automation preview <id>                                   # composes the message, sends nothing
+aivin automation test <id> --to <recipient> --revision <rev>    # sends once; exit 1 when not verified
+aivin automation activate <id> --revision <rev>
+aivin automation pause <id>
+aivin automation channels <id>                                  # which channels the job needs, connected or not
+aivin automation resume <id>                                    # turn a paused, previously approved job back on
+aivin automation run <id> --revision <rev>                      # run once now; can REALLY send; a draft is refused
+```
+
+`draft` never schedules, runs or sends; the same `--ref` returns the same job. `--revision` comes from the last `get` / `preview`: if the
+job changed since, `test` and `activate` are refused. Tasks that need tools while running cannot be previewed.

@@ -81,6 +81,19 @@ import {
   projectStoreSearchCmd,
   projectStoreSetCmd,
 } from './lib/projectStore.mjs';
+import {
+  automationActivateCmd,
+  automationDraftCmd,
+  automationGetCmd,
+  automationPauseCmd,
+  automationChannelsCmd,
+  automationResumeCmd,
+  automationRunCmd,
+  automationOutputsCmd,
+  automationFeedTokenCmd,
+  automationPreviewCmd,
+  automationTestCmd,
+} from './lib/automation.mjs';
 import { projectBrainSearchCmd } from './lib/projectBrainSearch.mjs';
 import { projectFileSearchCmd } from './lib/projectFileSearch.mjs';
 import { DEFAULT_CHAT_HOTKEYS, DEFAULT_HOTKEYS, hotkeyCandidates, parseHotkey, probeHotkey } from './lib/remote/mascot/hotkey.mjs';
@@ -2303,6 +2316,100 @@ storeCommand
       process.exit(1);
     }
   });
+
+const automationCommand = program
+  .command('automation')
+  .description('Set up an automation as a draft that never runs or sends, check it, then turn it on');
+
+function automationAction(run) {
+  return async (...args) => {
+    try {
+      // Commander truyền (tham số vị trí…, options, command).
+      await run(...args.slice(0, -1));
+    } catch (error) {
+      console.error(chalk.red('❌'), error.message);
+      process.exit(1);
+    }
+  };
+}
+
+automationCommand
+  .command('draft')
+  .description('Save a draft automation (never scheduled, run or sent). The same --ref returns the same job')
+  .option('--project <id>', 'Project id on AIVIN')
+  .option('--workspace <id>', 'Workspace id (optional — auto-resolved from --project)')
+  .option('--agent <id>', "AI Staff id (default: the workspace's default agent)")
+  .option('--ref <key>', 'Your own id for this automation')
+  .option('--prompt <text>', 'What each run should do, and where to send the result')
+  .option('--schedule <text>', 'When it runs, in plain words')
+  .option('--facts-key <key>', 'Project store note each run reads (under lightcode/)')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationDraftCmd));
+
+automationCommand
+  .command('get <id>')
+  .description('Read the job: state, revision, delivery, channels, recent runs and its web page')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationGetCmd));
+
+automationCommand
+  .command('preview <id>')
+  .description('Compose what a run would send, without sending anything')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationPreviewCmd));
+
+automationCommand
+  .command('test <id>')
+  .description('Send the preview once, to one recipient only, and read it back')
+  .option('--to <recipient>', 'Who receives the test')
+  .option('--revision <rev>', 'Revision you checked')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationTestCmd));
+
+automationCommand
+  .command('activate <id>')
+  .description('Turn the job on (fails if it changed since that revision)')
+  .option('--revision <rev>', 'Revision you approved')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationActivateCmd));
+
+automationCommand
+  .command('pause <id>')
+  .description('Stop future runs')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationPauseCmd));
+
+automationCommand
+  .command('channels <id>')
+  .description('Read the channels the job needs and whether each is connected')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationChannelsCmd));
+
+automationCommand
+  .command('resume <id>')
+  .description('Turn a paused job back on (only a job that was approved before; a draft is refused)')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationResumeCmd));
+
+automationCommand
+  .command('run <id>')
+  .description('Run an approved job once now. This can REALLY send; a draft is refused')
+  .option('--revision <rev>', 'Revision you approved')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationRunCmd));
+
+automationCommand
+  .command('outputs <id>')
+  .description('Read the articles the runs of a job produced (jobs that send nowhere)')
+  .option('--since <iso>', 'Only results newer than this time')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationOutputsCmd));
+
+automationCommand
+  .command('feed-token <id>')
+  .description('Create a read-only key for another server to pull the results of this job')
+  .option('--json', 'Print one JSON object for another program to read')
+  .action(automationAction(automationFeedTokenCmd));
 
 const fileCommand = program.command('file').description('Search the files of an AIVIN project');
 

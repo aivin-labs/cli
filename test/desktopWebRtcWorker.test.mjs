@@ -62,6 +62,45 @@ test('runtime loader: chưa có thì tải nền đúng một lần, lần này 
   }
 });
 
+test('runtime loader: lần đầu chưa có runtime thì chờ tải xong và trả runtime ngay (không tụt JPEG)', async () => {
+  if (!runtimePackages()) return;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-rt-'));
+  const prev = process.env.AIVIN_NO_WRTC_DOWNLOAD;
+  delete process.env.AIVIN_NO_WRTC_DOWNLOAD;
+  try {
+    const install = async ({ home: h }) => {
+      await new Promise((r) => setTimeout(r, 30));
+      const dir = runtimeDir(h);
+      fs.mkdirSync(path.join(dir, 'node_modules', '@roamhq', 'wrtc'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'package.json'), '{}');
+      fs.writeFileSync(path.join(dir, 'node_modules', '@roamhq', 'wrtc', 'package.json'), '{"name":"@roamhq/wrtc","main":"index.js"}');
+      fs.writeFileSync(path.join(dir, 'node_modules', '@roamhq', 'wrtc', 'index.js'), 'exports.RTCPeerConnection = class {};');
+      return true;
+    };
+    const load = createWebRtcRuntimeLoader({ home, importNpm: async () => { throw new Error('none'); }, install, installWaitMs: 5000 });
+    assert.equal(typeof (await load())?.RTCPeerConnection, 'function');
+  } finally {
+    if (prev !== undefined) process.env.AIVIN_NO_WRTC_DOWNLOAD = prev;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('runtime loader: tải quá hạn chờ → null, không treo phiên', async () => {
+  if (!runtimePackages()) return;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-rt-'));
+  const prev = process.env.AIVIN_NO_WRTC_DOWNLOAD;
+  delete process.env.AIVIN_NO_WRTC_DOWNLOAD;
+  try {
+    const logs = [];
+    const load = createWebRtcRuntimeLoader({ home, importNpm: async () => { throw new Error('none'); }, install: () => new Promise(() => {}), installWaitMs: 20, log: (t) => logs.push(t) });
+    assert.equal(await load(), null);
+    assert.ok(logs.some((t) => /chưa tải xong/.test(t)));
+  } finally {
+    if (prev !== undefined) process.env.AIVIN_NO_WRTC_DOWNLOAD = prev;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 function fakeSpawn() {
   const calls = [];
   const spawnImpl = (exe, args) => {

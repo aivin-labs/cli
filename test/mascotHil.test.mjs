@@ -388,3 +388,22 @@ test('có người đang xem máy: báo mắt sóng, cửa sổ linh vật khở
   assert.deepEqual(second.sent.filter((c) => c.t === 'remote_view').at(-1), { t: 'remote_view', on: false });
   m.close?.();
 });
+
+test('chat của khung Explorer: gửi kèm surface, không nhận hộp báo; sự kiện của lượt nơi khác không đổi phiên hiện tại', async () => {
+  const { chat, socket } = setup(() => ({ ok: true }), { surface: 'explorer', notices: false });
+  chat.setServerFeatures(['inbox', 'chat_new', 'chat_cancel']);
+  await chat.syncInbox();
+  assert.equal(socket.emitted.length, 0, 'khung không lấy hộp báo của linh vật');
+  await chat.ask('Trong thư mục này có gì?');
+  assert.equal(socket.emitted[0].payload.surface, 'explorer');
+  chat.onChatEvent({ request_id: socket.emitted[0].payload.request_id, kind: 'answer', text: 'Có vài tệp.', session_id: 's-khung' });
+  await chat.newChat();
+  const created = socket.emitted.find((e) => e.event === 'device:chat_new');
+  assert.deepEqual(created?.payload, { surface: 'explorer' });
+
+  const { chat: other, socket: otherSocket } = setup();
+  await other.ask('Chào');
+  other.onChatEvent({ request_id: 'x-khac', kind: 'delta', text: 'a', session_id: 'phien-cua-khung' });
+  assert.equal(other.getCurrentSessionId(), null);
+  assert.equal(otherSocket.emitted[0].payload.surface, undefined);
+});

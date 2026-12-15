@@ -8,7 +8,7 @@ import { io } from 'socket.io-client';
 import { DEFAULT_AIVIN_BASE_URL } from '../context.mjs';
 import { readActiveServer, resolveServerUrl as normalizeServerUrl, setActiveServer } from '../servers.mjs';
 import { logActivity } from './activityLog.mjs';
-import { DEFAULT_SCOPE_LIMITS, DEVICE_NAMESPACE, KILL_SWITCH_FILE, REMOTE_CONFIG_DIR, CastState, DeviceAccess, DeviceErrorCode, DeviceEvent, HoldPhase, MAX_RESULT_BYTES, PROTOCOL_VERSION, REMOTE_IDEM_FILE, REMOTE_OUTBOX_FILE, ServerFeature, ToolGroup } from './constants.mjs';
+import { DEFAULT_SCOPE_LIMITS, DEVICE_NAMESPACE, ChatSurface, KILL_SWITCH_FILE, REMOTE_CONFIG_DIR, CastState, DeviceAccess, DeviceErrorCode, DeviceEvent, HoldPhase, MAX_RESULT_BYTES, PROTOCOL_VERSION, REMOTE_IDEM_FILE, REMOTE_OUTBOX_FILE, ServerFeature, ToolGroup } from './constants.mjs';
 import { CallState, createCallLedger } from './callLedger.mjs';
 import { fallBackToPreviousToken, settleRotation } from './tokenRotation.mjs';
 import { configureProxy, proxyAgentFor } from './netProxy.mjs';
@@ -463,12 +463,12 @@ export async function startRemoteClient(options = {}) {
     void announceProfile?.();
   };
   /** Thư mục dùng được (ngoài quyền thì hỏi chủ máy trước) → đường dẫn đầy đủ, không thì null + báo trong ô hỏi. */
-  const allowWorkFolder = async (dir) => {
+  const allowWorkFolder = async (dir, chat = mascotChat) => {
     const res = await resolveWorkFolder(dir, {
       roots,
       confirm: async (folder) => (await confirmer.ask({ ...workFolderConfirmText(folder, mascotLang(process.env, process.platform, creds?.lang)), timeoutSec: WORK_FOLDER_CONFIRM_SEC })) === ConfirmResult.ALLOW,
     });
-    if (res.status === WorkFolderStatus.DENIED) { mascotChat?.workDirDenied(res.path); return null; }
+    if (res.status === WorkFolderStatus.DENIED) { chat?.workDirDenied(res.path); return null; }
     if (res.status === WorkFolderStatus.NEEDS_ROOT) grantRoot(res.path);
     return res.path;
   };
@@ -478,9 +478,9 @@ export async function startRemoteClient(options = {}) {
   };
   /** Câu gõ ở khung trong Explorer: kèm thư mục đang mở + tệp đang chọn. */
   const askAtPlace = async (text, window, place) => {
-    const folder = place.folder ? await allowWorkFolder(place.folder) : null;
+    const folder = place.folder ? await allowWorkFolder(place.folder, placeChat) : null;
     if (place.folder && !folder) return;
-    await mascotChat?.replyAt(text, window, { ...place, folder });
+    await placeChat?.replyAt(text, window, { ...place, folder });
   };
   // Linh vật trên màn hình (mascot/): việc chính đang làm + nhật ký chi tiết; nút tạm dừng = công tắc ngắt. Máy tính tổ chức: không có.
   const mascot = createMascot({
@@ -494,6 +494,11 @@ export async function startRemoteClient(options = {}) {
     // Gõ khi Aivin đang hỏi lại → là câu trả lời; nút lựa chọn → trả lời đúng lựa chọn đó.
     onAsk: (text, window) => { void mascotChat?.reply(text, window); },
     onPlaceAsk: (text, window, place) => { void askAtPlace(text, window, place).catch((e) => say(chalk.yellow(`⚠️  Không gửi được câu từ khung trong Explorer:${e?.message || e}`))); },
+    onPanelChoose: (id) => { void placeChat?.choose(id); },
+    onPanelCancel: () => { void placeChat?.cancel(); },
+    onPanelNewChat: () => { void placeChat?.newChat(); },
+    onPanelOpenTool: (msg) => { void placeChat?.openTool(msg); },
+    onPanelOpenLocal: (id) => placeChat?.openLocal(id),
     onChoose: (id) => { void mascotChat?.choose(id); },
     onCancel: () => { void mascotChat?.cancel(); },
     onNewChat: () => { void mascotChat?.newChat(); },
@@ -768,6 +773,8 @@ export async function startRemoteClient(options = {}) {
     });
   }
   let mascotChat = null;
+  /** Chat riêng của khung trong Explorer: phiên + lượt chạy riêng ở BE, không nhận báo chủ động (đó là việc của linh vật). */
+  let placeChat = null;
   let castDisconnectTimer = null;
   let castReconfirmTimer = null;
   const castRestarts = [];
@@ -1085,6 +1092,7 @@ export async function startRemoteClient(options = {}) {
         if (resolvedLang !== mascot.lang) {
           mascot.setLang(resolvedLang);
           mascotChat?.setLang(resolvedLang);
+          placeChat?.setLang(resolvedLang);
           if (creds && creds.lang !== resolvedLang) {
             creds.lang = resolvedLang;
             saveDeviceCredentials(creds);
@@ -1093,6 +1101,7 @@ export async function startRemoteClient(options = {}) {
       }
       serverResume = Array.isArray(hello?.features) && hello.features.includes(ServerFeature.RESUME);
       mascotChat?.setServerFeatures(hello?.features);
+      placeChat?.setServerFeatures(hello?.features);
       // Báo chủ động lỡ trong lúc offline + câu hỏi đang ghim đã đóng ở nơi khác (BE có hộp báo).
       void mascotChat?.syncInbox();
       // Việc máy còn giữ mà BE không còn chờ (đã huỷ / hết giờ lúc máy mất mạng — lệnh huỷ không tới được máy): dừng ngay, bỏ kết quả.
@@ -1434,12 +1443,16 @@ export async function startRemoteClient(options = {}) {
       notifyFreq: loadMascotSettings().notify_freq ?? 1,
       onWorkDir: (dir) => { try { saveMascotSettings({ work_dir: dir }); } catch { /* lần chạy sau không nhớ thư mục này */ } },
     });
+    placeChat = createMascotChat({
+      socket: () => socket, send: (cmd) => mascot.panelChat(cmd), lang: mascot.lang,
+      serverUrl: creds?.server_url || serverUrl, surface: ChatSurface.EXPLORER, notices: false,
+    });
     if (earlyDrops.length) mascotChat.attach(earlyDrops.splice(0));
     // Thư mục làm việc lần trước: chỉ khôi phục khi còn tồn tại và còn trong quyền (quyền có thể đã bị thu lại).
     const savedWorkDir = loadMascotSettings().work_dir;
     if (savedWorkDir && isAllowedWorkFolder(savedWorkDir, roots)) mascotChat.setWorkDir(savedWorkDir, { quiet: true });
     if (earlyWorkDir) mascotChat.setWorkDir(earlyWorkDir);
-    socket.on(DeviceEvent.CHAT_EVENT, guarded(DeviceEvent.CHAT_EVENT, (payload) => mascotChat.onChatEvent(payload)));
+    socket.on(DeviceEvent.CHAT_EVENT, guarded(DeviceEvent.CHAT_EVENT, (payload) => { mascotChat.onChatEvent(payload); placeChat.onChatEvent(payload); }));
     // Báo chủ động: việc của chủ máy (web, chạy nền, automation…) xong / lỗi / cần trả lời.
     socket.on(DeviceEvent.NOTIFY, guarded(DeviceEvent.NOTIFY, (payload) => mascotChat.onNotify(payload)));
     socket.on(DeviceEvent.QUESTION_CLOSED, guarded(DeviceEvent.QUESTION_CLOSED, (payload) => mascotChat.onQuestionClosed(payload)));

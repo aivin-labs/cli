@@ -154,6 +154,12 @@ export const ChatEventKind = Object.freeze({ PROGRESS: 'progress', ANSWER: 'answ
 /** Pha của `device:hold`: `waiting` = chờ người bấm xác nhận trên máy, `started` = đã qua hộp, bước bắt đầu chạy (BE phân biệt chưa chạy / chạy dở). */
 export const HoldPhase = Object.freeze({ WAITING: 'waiting', STARTED: 'started' });
 
+/** Nơi gửi câu chat (`surface` của `device:chat` / `chat_cancel` / `chat_new`): mỗi nơi có phiên chat riêng ở BE. Ô hỏi của linh vật không gửi. */
+export const ChatSurface = Object.freeze({
+  /** Khung AIVIN trong File Explorer. */
+  EXPLORER: 'explorer',
+});
+
 export const ServerFeature = Object.freeze({
   EMBED: 'embed',
   WATCH: 'watch',
