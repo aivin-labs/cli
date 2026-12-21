@@ -60,7 +60,7 @@ export function buildLocalPictureTool({ connector, DeviceToolError, schema, str,
       const res = await fetchImpl(`http://127.0.0.1:${conn.port}/connector/v1/image`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${conn.key}` },
-        body: JSON.stringify({ prompt: String(args.prompt), output_path: path.join(dir, 'picture.png'), ...(args.aspect_ratio ? { aspect_ratio: String(args.aspect_ratio) } : {}) }),
+        body: JSON.stringify({ prompt: String(args.prompt), output_path: path.join(dir, 'picture.png'), ...(args.aspect_ratio ? { aspect_ratio: String(args.aspect_ratio) } : {}), ...(args.provider ? { provider: String(args.provider) } : {}) }),
         signal: ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit,
       });
       const body = await res.json().catch(() => null);
@@ -75,6 +75,6 @@ export function buildLocalPictureTool({ connector, DeviceToolError, schema, str,
   return {
     name: 'llm.picture', group: ToolGroup.PROC, read_only: true, internal: true, handler,
     description: "BE-only: create a picture with the person's own ChatGPT / Gemini web account through LightCode and return its bytes. Nothing is kept on this computer.",
-    input_schema: schema({ prompt: str('what to make'), aspect_ratio: str('like 16:9'), timeout_ms: num('max 600000') }, ['prompt']),
+    input_schema: schema({ prompt: str('what to make'), aspect_ratio: str('like 16:9'), provider: str('chatgpt-web or gemini-web'), timeout_ms: num('max 600000') }, ['prompt']),
   };
 }

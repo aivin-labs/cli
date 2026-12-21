@@ -37,14 +37,15 @@ test('llm.picture: trả nội dung ảnh và không để lại tệp', async (
   const t = buildLocalPictureTool({
     connector: () => ({ port: 1, key: 'k' }), DeviceToolError: ToolError, schema: () => ({}), str: () => ({}), num: () => ({}),
     fetchImpl: async (_url, init) => {
-      const { output_path: out, aspect_ratio: ratio } = JSON.parse(init.body);
+      const { output_path: out, aspect_ratio: ratio, provider } = JSON.parse(init.body);
       assert.equal(ratio, '16:9');
+      assert.equal(provider, 'chatgpt-web');
       dir = path.dirname(out);
       fs.writeFileSync(out, 'xy');
       return { ok: true, status: 200, json: async () => ({ ok: true, path: out, mime_type: 'image/png', provider: 'chatgpt-web', model: 'web' }) };
     },
   });
-  const out = await t.handler({ prompt: 'p', aspect_ratio: '16:9' }, {});
+  const out = await t.handler({ prompt: 'p', aspect_ratio: '16:9', provider: 'chatgpt-web' }, {});
   assert.deepEqual(out, { data: Buffer.from('xy').toString('base64'), mime_type: 'image/png', provider: 'chatgpt-web', model: 'web' });
   assert.equal(fs.existsSync(dir), false);
 });
