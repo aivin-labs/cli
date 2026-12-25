@@ -46,6 +46,17 @@ test('installRuntime: sai mã băm thì không để lại thư mục runtime', 
   fs.rmSync(home, { recursive: true, force: true });
 });
 
+test('runtime loader: dọn thư mục tải dở cũ, giữ bản đang tải và bản đã cài', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-rt-'));
+  const dir = runtimeDir(home);
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  for (const d of [`${dir}.tmp-1`, `${dir}.tmp-2`, dir, `${dir}-khac`]) fs.mkdirSync(d, { recursive: true });
+  for (const d of [`${dir}.tmp-1`, dir, `${dir}-khac`]) fs.utimesSync(d, old, old);
+  await createWebRtcRuntimeLoader({ home, importNpm: async () => ({}), install: async () => false })();
+  assert.deepEqual(fs.readdirSync(path.dirname(dir)).sort(), [dir, `${dir}-khac`, `${dir}.tmp-2`].map((d) => path.basename(d)).sort());
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test('runtime loader: chưa có thì tải nền đúng một lần, lần này trả null', async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-rt-'));
   let installs = 0;

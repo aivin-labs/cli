@@ -513,8 +513,10 @@ test('castStillImageConfig: ảnh nét lúc đứng yên từ thông số máy c
 
 test('bộ quay: ảnh nét lúc đứng yên gửi một lần mỗi đợt yên, khung đổi thật mang chg, thu nhỏ mạnh dùng trung bình vùng (01/12/2026)', async () => {
   const { DESKTOP_CAST_CSHARP } = await import('../bin/lib/remote/desktop/desktopCastSource.mjs');
-  assert.match(DESKTOP_CAST_CSHARP, /else if \(rawEnabled && !stillSent && stillImageWidth > 0 && lastSendMs > 0 && nowMs - lastRealChangeMs >= stillImageAfterMs\)/);
-  assert.match(DESKTOP_CAST_CSHARP, /if \(realChange\) ReleaseStill\(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending\);/);
+  // Không nằm sau else của nhánh gửi khung: thứ chuyển động liên tục làm vòng nào cũng gửi khung (25/12/2026).
+  assert.match(DESKTOP_CAST_CSHARP, /\n {10}if \(rawEnabled && !stillSent && stillImageWidth > 0 && lastSendMs > 0 && nowMs - lastRealChangeMs >= stillImageAfterMs\)/);
+  // Chỉ đổi lớn (hoặc đổi nhỏ lúc đang giãn sau vượt ngân sách) mới tính lại thời gian chờ.
+  assert.match(DESKTOP_CAST_CSHARP, /if \(!small \|\| nowMs < smallChangeHoldsUntilMs\) ReleaseStill\(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending\);/);
   assert.match(DESKTOP_CAST_CSHARP, /msg\["still"\] = true;/);
   assert.match(DESKTOP_CAST_CSHARP, /if \(frameChanged\) frameMsg\["chg"\] = true;/);
   assert.match(DESKTOP_CAST_CSHARP, /<= AREA_SCALE_MAX_RATIO\) ScaleArea\(src, buffer\);/);
@@ -522,10 +524,11 @@ test('bộ quay: ảnh nét lúc đứng yên gửi một lần mỗi đợt yê
 
 test('bộ quay: đổi nhỏ lúc ảnh nét đang phủ đi bằng mảnh vá, không bỏ ảnh nét; vá quá ngân sách thì bỏ (01/12/2026)', async () => {
   const { DESKTOP_CAST_CSHARP } = await import('../bin/lib/remote/desktop/desktopCastSource.mjs');
-  assert.match(DESKTOP_CAST_CSHARP, /if \(sendChange && stillSent && !refresh && !cursorMoved && IsSmallPatch\(stillRef\.Dirty\(source\.Frame\), source\.Frame\)\)/);
-  assert.match(DESKTOP_CAST_CSHARP, /if \(IsSmallPatch\(dirty, source\.Frame\) && patchWindowBytes < STILL_PATCH_BUDGET_BYTES\)/);
-  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Refresh\(source\.Frame, dirty\.Top, dirty\.Bottom\);/);
-  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Take\(frame, \+\+stillIdSeq\);/);
+  assert.match(DESKTOP_CAST_CSHARP, /bool small = dirty != null && !cursorMoved && IsSmallPatch\(dirty, source\.Frame\);\s+if \(small && stillSent\)/);
+  assert.match(DESKTOP_CAST_CSHARP, /bool overBudget = patchWindowBytes >= STILL_PATCH_BUDGET_BYTES;\s+if \(small && !overBudget\)/);
+  assert.match(DESKTOP_CAST_CSHARP, /if \(overBudget\) smallChangeHoldsUntilMs = nowMs \+ STILL_OVER_BUDGET_COOLDOWN_MS;/);
+  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Refresh\(source\.Frame, dirty\);/);
+  assert.match(DESKTOP_CAST_CSHARP, /stillRef\.Take\(frame\);\s+stillIdSeq\+\+;/);
   assert.match(DESKTOP_CAST_CSHARP, /msg\["patch"\] = true;/);
   assert.match(DESKTOP_CAST_CSHARP, /if \(stillSent && stillRef\.Active\) \{\s+var msg = StillMsg\(currentImageWidth, currentImageHeight, nowMs\);\s+msg\["end"\] = true;/);
 });

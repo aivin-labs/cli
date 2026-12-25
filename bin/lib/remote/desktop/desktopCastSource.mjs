@@ -861,8 +861,8 @@ namespace AivinDesktopCast {
    * chuột từ xa bị bỏ trong HOLD_MS kể từ lần dời gần nhất. Nhả nút vẫn chạy để không kẹt nút.
    */
   /**
-   * Bản sao khung gốc (không kèm con trỏ) lúc gửi ảnh nét / mảnh vá gần nhất (01/12/2026). So với khung mới để biết vùng nào đổi: đổi nhỏ
-   * (con trỏ soạn thảo nhấp nháy, gõ vài chữ, đồng hồ) chỉ gửi mảnh ảnh nét vùng đó, không bỏ ảnh nét về video mờ.
+   * Bản sao khung gốc (không kèm con trỏ) của lần so gần nhất (01/12/2026). So với khung mới để biết vùng nào đổi: đổi nhỏ (con trỏ soạn
+   * thảo nhấp nháy, gõ vài chữ, đồng hồ) không hoãn ảnh nét, và khi ảnh nét đang phủ thì chỉ gửi mảnh ảnh nét vùng đó.
    */
   public class StillRef {
     const int BLOCK_PX = 16;
@@ -872,10 +872,9 @@ namespace AivinDesktopCast {
     byte[] bytes;
     GCHandle pin;
     int width, height, stride;
-    public int Id;
     public bool Active { get { return bytes != null; } }
 
-    public void Take(Bitmap frame, int id) {
+    public void Take(Bitmap frame) {
       int w = frame.Width, h = frame.Height;
       var d = frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
       try {
@@ -892,18 +891,17 @@ namespace AivinDesktopCast {
       } finally {
         frame.UnlockBits(d);
       }
-      Id = id;
     }
 
-    /** Chép lại các dòng [top, bottom) của khung vào bản giữ sau khi đã gửi mảnh vá vùng đó. */
-    public void Refresh(Bitmap frame, int top, int bottom) {
-      if (bytes == null || frame.Width != width || frame.Height != height) return;
-      top = Math.Max(0, top);
-      bottom = Math.Min(height, bottom);
-      if (bottom <= top) return;
+    /** Chép lại các dòng của những vùng đã xử lý vào bản giữ. */
+    public void Refresh(Bitmap frame, List<Rectangle> areas) {
+      if (bytes == null || frame.Width != width || frame.Height != height || areas.Count == 0) return;
       var d = frame.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
       try {
-        for (int y = top; y < bottom; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), bytes, y * stride, width * 4);
+        foreach (var area in areas) {
+          int bottom = Math.Min(height, area.Bottom);
+          for (int y = Math.Max(0, area.Top); y < bottom; y++) Marshal.Copy(new IntPtr(d.Scan0.ToInt64() + (long)y * d.Stride), bytes, y * stride, width * 4);
+        }
       } finally {
         frame.UnlockBits(d);
       }
@@ -914,68 +912,69 @@ namespace AivinDesktopCast {
       bytes = null;
     }
 
-    /** Hình chữ nhật bao vùng khác bản giữ (toạ độ khung gốc). Rectangle.Empty = giống hệt; khác cỡ / chưa giữ = cả khung. */
-    public Rectangle Dirty(Bitmap frame) {
+    /**
+     * Các vùng khác bản giữ (toạ độ khung gốc), mỗi cụm dòng đổi gần nhau một hình chữ nhật: hai chỗ đổi xa nhau (con trỏ soạn thảo giữa
+     * màn hình + vòng xoay ở góc) không bị tính thành một vùng lớn. Rỗng = giống hệt; khác cỡ / chưa giữ = cả khung.
+     */
+    public List<Rectangle> Dirty(Bitmap frame) {
+      var areas = new List<Rectangle>();
       var whole = new Rectangle(0, 0, frame.Width, frame.Height);
-      if (bytes == null || frame.Width != width || frame.Height != height) return whole;
+      if (bytes == null || frame.Width != width || frame.Height != height) {
+        areas.Add(whole);
+        return areas;
+      }
       var d = frame.LockBits(whole, ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
       try {
         long a = d.Scan0.ToInt64();
         long b = pin.AddrOfPinnedObject().ToInt64();
         int fs = d.Stride;
-        int rowBytes = width * 4;
-        int top, bottom;
-        ChangedRows(a, fs, b, rowBytes, out top, out bottom);
-        if (top < 0) return Rectangle.Empty;
-        if (bottom - top + 1 > height * TALL_BAND_RATIO) return new Rectangle(0, top, width, bottom - top + 1);
-        int blocks = (width + BLOCK_PX - 1) / BLOCK_PX;
-        int lb = blocks, rb = -1;
-        for (int y = top; y <= bottom; y++) {
-          long ra = a + (long)y * fs, rbase = b + (long)y * stride;
-          for (int k = 0; k < lb; k++) {
-            if (!SameBlock(ra, rbase, k)) { lb = k; break; }
-          }
-          for (int k = blocks - 1; k > rb; k--) {
-            if (!SameBlock(ra, rbase, k)) { rb = k; break; }
-          }
+        bool[] rows = ChangedRows(a, fs, b, width * 4);
+        for (int y = 0; y < height; y++) {
+          if (!rows[y]) continue;
+          int top = y, bottom = y;
+          for (y++; y < height && y - bottom <= BLOCK_PX; y++) if (rows[y]) bottom = y;
+          areas.Add(Columns(a, fs, b, top, bottom));
+          y = bottom;
         }
-        if (rb < lb) return Rectangle.Empty;
-        int x0 = lb * BLOCK_PX;
-        int x1 = Math.Min(width, (rb + 1) * BLOCK_PX);
-        return new Rectangle(x0, top, x1 - x0, bottom - top + 1);
+        return areas;
       } finally {
         frame.UnlockBits(d);
       }
     }
 
+    /** Hình chữ nhật của một cụm dòng đổi [top, bottom]: dò cột đầu / cuối khác nhau theo ô BLOCK_PX. */
+    Rectangle Columns(long a, int fs, long b, int top, int bottom) {
+      if (bottom - top + 1 > height * TALL_BAND_RATIO) return new Rectangle(0, top, width, bottom - top + 1);
+      int blocks = (width + BLOCK_PX - 1) / BLOCK_PX;
+      int lb = blocks, rb = -1;
+      for (int y = top; y <= bottom; y++) {
+        long ra = a + (long)y * fs, rbase = b + (long)y * stride;
+        for (int k = 0; k < lb; k++) {
+          if (!SameBlock(ra, rbase, k)) { lb = k; break; }
+        }
+        for (int k = blocks - 1; k > rb; k--) {
+          if (!SameBlock(ra, rbase, k)) { rb = k; break; }
+        }
+      }
+      int x0 = lb * BLOCK_PX;
+      int x1 = Math.Min(width, (rb + 1) * BLOCK_PX);
+      return new Rectangle(x0, top, x1 - x0, bottom - top + 1);
+    }
+
     /**
-     * Dòng đổi đầu / cuối (-1 = giống hệt). Chia dải dòng cho nhiều luồng: so tuần tự cả khung 4K mất ~20–30 ms (đọc 2 × 33 MB), mà
-     * lúc ảnh nét đang phủ thì mỗi khung đổi đều phải so.
+     * Dòng nào đổi. Chia dải dòng cho nhiều luồng: so tuần tự cả khung 4K mất ~20–30 ms (đọc 2 × 33 MB), mà khi ảnh nét bật thì mỗi khung
+     * đổi đều phải so.
      */
-    void ChangedRows(long a, int fs, long b, int rowBytes, out int top, out int bottom) {
+    bool[] ChangedRows(long a, int fs, long b, int rowBytes) {
       int chunks = Math.Max(1, Math.Min(Environment.ProcessorCount, 8));
       int per = (height + chunks - 1) / chunks;
-      var tops = new int[chunks];
-      var bottoms = new int[chunks];
+      var rows = new bool[height];
       int h = height, s = stride;
       Parallel.For(0, chunks, c => {
-        int t = -1, bt = -1;
         int end = Math.Min(h, (c + 1) * per);
-        for (int y = c * per; y < end; y++) {
-          if (Same(a + (long)y * fs, b + (long)y * s, rowBytes)) continue;
-          if (t < 0) t = y;
-          bt = y;
-        }
-        tops[c] = t;
-        bottoms[c] = bt;
+        for (int y = c * per; y < end; y++) rows[y] = !Same(a + (long)y * fs, b + (long)y * s, rowBytes);
       });
-      top = -1;
-      bottom = -1;
-      for (int c = 0; c < chunks; c++) {
-        if (tops[c] < 0) continue;
-        if (top < 0) top = tops[c];
-        bottom = bottoms[c];
-      }
+      return rows;
     }
 
     bool SameBlock(long rowA, long rowB, int k) {
@@ -1159,6 +1158,9 @@ namespace AivinDesktopCast {
     const long STILL_PATCH_WINDOW_MS = 2000;
     const long STILL_PATCH_BUDGET_BYTES = 600 * 1024;
     const int STILL_PATCH_ALIGN = 16;
+    // Đổi nhỏ không hoãn ảnh nét, nhưng vùng nhỏ chạy liên tục (video nhỏ) đã làm vượt ngân sách vá thì trong khoảng này đổi nhỏ cũng tính
+    // là đổi thật, khỏi lặp gửi ảnh nét rồi bỏ.
+    const long STILL_OVER_BUDGET_COOLDOWN_MS = 10000;
     static readonly StillRef stillRef = new StillRef();
     static int stillIdSeq = 0;
     static Bitmap stillScaleBuffer;
@@ -1233,6 +1235,7 @@ namespace AivinDesktopCast {
       long lastPatchMs = 0;
       long patchWindowMs = 0;
       long patchWindowBytes = 0;
+      long smallChangeHoldsUntilMs = 0;
 
       while (running) {
         long frameStartMs = clock.ElapsedMilliseconds;
@@ -1289,18 +1292,28 @@ namespace AivinDesktopCast {
             }
             long sendStartMs = clock.ElapsedMilliseconds;
             frameEchoSeq = sendChange ? Interlocked.Exchange(ref inputEchoSeq, 0) : 0;
-            // Ảnh nét đang phủ mà chỉ đổi một vùng nhỏ: video vẫn chạy bên dưới (khung không mang chg), vùng đó đi bằng mảnh vá nét.
-            // Con trỏ vẽ vào khung mà di chuyển thì bỏ ảnh nét: bản giữ không có con trỏ nên không dò ra vùng đổi.
+            // Đổi nhỏ: ảnh nét đang phủ thì vùng đó đi bằng mảnh vá (khung không mang chg), chưa phủ thì không tính lại thời gian chờ
+            // (con trỏ nhấp nháy / vòng xoay đổi liên tục sẽ chặn ảnh nét mãi). Con trỏ vẽ vào khung mà di chuyển là đổi thật: bản giữ
+            // không có con trỏ nên không dò ra vùng đổi.
             bool realChange = sendChange;
-            if (sendChange && stillSent && !refresh && !cursorMoved && IsSmallPatch(stillRef.Dirty(source.Frame), source.Frame)) {
-              realChange = false;
-              patchPending = true;
+            if (sendChange) {
+              List<Rectangle> dirty = rawEnabled && (stillImageWidth > 0 || stillSent) ? stillRef.Dirty(source.Frame) : null;
+              bool small = dirty != null && !cursorMoved && IsSmallPatch(dirty, source.Frame);
+              if (small && stillSent) {
+                realChange = false;
+                patchPending = true;
+              } else {
+                if (!small || nowMs < smallChangeHoldsUntilMs) ReleaseStill(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending);
+                if (small) stillRef.Refresh(source.Frame, dirty);
+                else if (dirty != null) stillRef.Take(source.Frame);
+              }
             }
-            if (realChange) ReleaseStill(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending);
             frameChanged = realChange;
             SendFrame(source.Frame, cursorInFrame, withJpeg, nowMs, hostStats);
             hostStats.AddLoad(clock.ElapsedMilliseconds - sendStartMs);
-          } else if (rawEnabled && !stillSent && stillImageWidth > 0 && lastSendMs > 0 && nowMs - lastRealChangeMs >= stillImageAfterMs) {
+          }
+          // Xét cả ở vòng vừa gửi khung: thứ chuyển động liên tục (vòng xoay) làm vòng nào cũng có khung.
+          if (rawEnabled && !stillSent && stillImageWidth > 0 && lastSendMs > 0 && nowMs - lastRealChangeMs >= stillImageAfterMs) {
             stillSent = true;
             patchPending = false;
             long sendStartMs = clock.ElapsedMilliseconds;
@@ -1311,15 +1324,18 @@ namespace AivinDesktopCast {
             patchPending = false;
             lastPatchMs = nowMs;
             if (nowMs - patchWindowMs >= STILL_PATCH_WINDOW_MS) { patchWindowMs = nowMs; patchWindowBytes = 0; }
-            Rectangle dirty = stillRef.Dirty(source.Frame);
-            if (!dirty.IsEmpty) {
-              if (IsSmallPatch(dirty, source.Frame) && patchWindowBytes < STILL_PATCH_BUDGET_BYTES) {
+            List<Rectangle> dirty = stillRef.Dirty(source.Frame);
+            if (dirty.Count > 0) {
+              bool small = IsSmallPatch(dirty, source.Frame);
+              bool overBudget = patchWindowBytes >= STILL_PATCH_BUDGET_BYTES;
+              if (small && !overBudget) {
                 long sendStartMs = clock.ElapsedMilliseconds;
-                patchWindowBytes += SendStillPatch(source.Frame, dirty, cursorInFrame, nowMs);
-                stillRef.Refresh(source.Frame, dirty.Top, dirty.Bottom);
+                patchWindowBytes += SendStillPatches(source.Frame, dirty, cursorInFrame, nowMs);
+                stillRef.Refresh(source.Frame, dirty);
                 hostStats.AddLoad(clock.ElapsedMilliseconds - sendStartMs);
               } else {
-                // Đổi liên tục quá ngân sách vá: gửi ngay một khung mang chg để người xem bỏ ảnh nét, màn hình yên lại thì có ảnh nét mới.
+                // Đổi quá mức vá: gửi ngay một khung mang chg để người xem bỏ ảnh nét, màn hình yên lại thì có ảnh nét mới.
+                if (overBudget) smallChangeHoldsUntilMs = nowMs + STILL_OVER_BUDGET_COOLDOWN_MS;
                 ReleaseStill(nowMs, ref lastRealChangeMs, ref stillSent, ref patchPending);
                 frameChanged = true;
                 lastSendMs = nowMs;
@@ -1403,8 +1419,10 @@ namespace AivinDesktopCast {
       Out.Send(frameMsg);
     }
 
-    static bool IsSmallPatch(Rectangle dirty, Bitmap frame) {
-      return (double)dirty.Width * dirty.Height <= STILL_PATCH_MAX_AREA * frame.Width * frame.Height;
+    static bool IsSmallPatch(List<Rectangle> dirty, Bitmap frame) {
+      double area = 0;
+      foreach (var r in dirty) area += (double)r.Width * r.Height;
+      return area <= STILL_PATCH_MAX_AREA * frame.Width * frame.Height;
     }
 
     /**
@@ -1420,7 +1438,6 @@ namespace AivinDesktopCast {
       }
       stillSent = false;
       patchPending = false;
-      stillRef.Clear();
     }
 
     static Dictionary<string, object> StillMsg(int width, int height, long nowMs) {
@@ -1434,7 +1451,7 @@ namespace AivinDesktopCast {
       msg["monitor"] = currentMonitor;
       msg["ts"] = nowMs;
       msg["still"] = true;
-      msg["sid"] = stillRef.Id;
+      msg["sid"] = stillIdSeq;
       if (lastSecureDesktop) msg["secureDesktop"] = true;
       return msg;
     }
@@ -1444,7 +1461,8 @@ namespace AivinDesktopCast {
      * sid (số ảnh nét, mảnh vá mang cùng số). Giữ bản sao khung gốc để dò vùng đổi cho mảnh vá.
      */
     static void SendStill(Bitmap frame, bool cursorInFrame, long nowMs) {
-      stillRef.Take(frame, ++stillIdSeq);
+      stillRef.Take(frame);
+      stillIdSeq++;
       bool drawn = cursorInFrame && CastScreen.DrawCursorInPlace(frame, currentBounds);
       try {
         Bitmap stillBmp = CastScreen.ScaleInto(frame, stillImageWidth, ref stillScaleBuffer);
@@ -1457,34 +1475,38 @@ namespace AivinDesktopCast {
     }
 
     /**
-     * Mảnh vá ảnh nét: thu cả khung về độ rộng ảnh nét (cùng bộ thu nhỏ với ảnh gốc nên vùng không đổi khớp từng điểm ảnh), cắt vùng đổi
-     * (nới 1 điểm ảnh cho bộ lọc tràn biên, căn lưới STILL_PATCH_ALIGN), JPEG cùng chất lượng. Mang patch + px/py (toạ độ trong ảnh nét) +
-     * sw/sh (cỡ ảnh nét). Trả về số byte JPEG để tính ngân sách.
+     * Mảnh vá ảnh nét: thu cả khung về độ rộng ảnh nét (cùng bộ thu nhỏ với ảnh gốc nên vùng không đổi khớp từng điểm ảnh), cắt từng vùng
+     * đổi (nới 1 điểm ảnh cho bộ lọc tràn biên, căn lưới STILL_PATCH_ALIGN), JPEG cùng chất lượng. Mỗi gói mang patch + px/py (toạ độ trong
+     * ảnh nét) + sw/sh (cỡ ảnh nét). Trả về tổng số byte JPEG để tính ngân sách.
      */
-    static long SendStillPatch(Bitmap frame, Rectangle dirty, bool cursorInFrame, long nowMs) {
+    static long SendStillPatches(Bitmap frame, List<Rectangle> dirty, bool cursorInFrame, long nowMs) {
       bool drawn = cursorInFrame && CastScreen.DrawCursorInPlace(frame, currentBounds);
       try {
         Bitmap full = CastScreen.ScaleInto(frame, stillImageWidth, ref stillScaleBuffer);
         double k = (double)full.Width / frame.Width;
         int a = STILL_PATCH_ALIGN;
-        int x0 = Math.Max(0, ((int)Math.Floor(dirty.Left * k) - 1) / a * a);
-        int y0 = Math.Max(0, ((int)Math.Floor(dirty.Top * k) - 1) / a * a);
-        int x1 = Math.Min(full.Width, ((int)Math.Ceiling(dirty.Right * k) + 1 + a - 1) / a * a);
-        int y1 = Math.Min(full.Height, ((int)Math.Ceiling(dirty.Bottom * k) + 1 + a - 1) / a * a);
-        if (x1 <= x0 || y1 <= y0) return 0;
-        byte[] jpeg;
-        using (var crop = full.Clone(new Rectangle(x0, y0, x1 - x0, y1 - y0), PixelFormat.Format32bppRgb)) {
-          jpeg = CastScreen.Jpeg(crop, stillImageQuality);
+        long sent = 0;
+        foreach (var area in dirty) {
+          int x0 = Math.Max(0, ((int)Math.Floor(area.Left * k) - 1) / a * a);
+          int y0 = Math.Max(0, ((int)Math.Floor(area.Top * k) - 1) / a * a);
+          int x1 = Math.Min(full.Width, ((int)Math.Ceiling(area.Right * k) + 1 + a - 1) / a * a);
+          int y1 = Math.Min(full.Height, ((int)Math.Ceiling(area.Bottom * k) + 1 + a - 1) / a * a);
+          if (x1 <= x0 || y1 <= y0) continue;
+          byte[] jpeg;
+          using (var crop = full.Clone(new Rectangle(x0, y0, x1 - x0, y1 - y0), PixelFormat.Format32bppRgb)) {
+            jpeg = CastScreen.Jpeg(crop, stillImageQuality);
+          }
+          var msg = StillMsg(x1 - x0, y1 - y0, nowMs);
+          msg["patch"] = true;
+          msg["px"] = x0;
+          msg["py"] = y0;
+          msg["sw"] = full.Width;
+          msg["sh"] = full.Height;
+          msg["image"] = Convert.ToBase64String(jpeg);
+          Out.Send(msg);
+          sent += jpeg.Length;
         }
-        var msg = StillMsg(x1 - x0, y1 - y0, nowMs);
-        msg["patch"] = true;
-        msg["px"] = x0;
-        msg["py"] = y0;
-        msg["sw"] = full.Width;
-        msg["sh"] = full.Height;
-        msg["image"] = Convert.ToBase64String(jpeg);
-        Out.Send(msg);
-        return jpeg.Length;
+        return sent;
       } finally {
         if (drawn) CastScreen.RestoreCursorPatch(frame);
       }

@@ -26,6 +26,10 @@ const NATIVE_PACKAGES = {
   'win32-x64': { name: '@roamhq/wrtc-win32-x64', version: WRTC_VERSION, integrity: 'sha512-wEVXMvLrBizdLyrd+Zc7zb7zpwUuHUBXwrdIvI69e3i/AA8YsVYI2xo/sxk6GoQ+o8a14ONc4SStDS35TCjg+w==' },
 };
 const MAX_TARBALL_BYTES = 64 * 1024 * 1024;
+/** Trình diệt virus đang quét tệp vừa ghi thì Windows chặn đổi tên (EPERM, gặp 25/12/2026) — thử lại vài nhịp. */
+const RENAME_RETRY_MS = [100, 300, 700, 1500];
+/** Bản tải dở bị giết giữa chừng để lại thư mục tạm; quá ngần này thì chắc chắn không còn ai đang ghi. */
+const STALE_TMP_MS = 60 * 60 * 1000;
 
 export function runtimeDir(home = REMOTE_CONFIG_DIR) {
   return path.join(home, 'runtime', `wrtc-${WRTC_VERSION}`);
@@ -82,12 +86,35 @@ async function fetchTarball(pkg, get) {
   return buf;
 }
 
+async function renameWithRetry(from, to) {
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(from, to); } catch (e) {
+      if (i >= RENAME_RETRY_MS.length || !['EPERM', 'EACCES', 'EBUSY'].includes(e?.code)) throw e;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_MS[i]));
+    }
+  }
+}
+
+/** Dọn thư mục tạm của những lần tải bị giết giữa chừng (mỗi cái ~15 MB). */
+function cleanStaleTmp(home) {
+  const dir = runtimeDir(home);
+  const prefix = `${path.basename(dir)}.tmp-`;
+  let names = [];
+  try { names = fs.readdirSync(path.dirname(dir)); } catch { return; /* chưa từng tải */ }
+  for (const name of names.filter((n) => n.startsWith(prefix))) {
+    const tmp = path.join(path.dirname(dir), name);
+    try { if (Date.now() - fs.statSync(tmp).mtimeMs > STALE_TMP_MS) fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* đang bị giữ — lần sau dọn */ }
+  }
+}
+
 /** Tải + kiểm + bung mọi gói vào thư mục tạm rồi đổi tên một lần (không để lại bản dở). */
 export async function installRuntime({ home = REMOTE_CONFIG_DIR, triple, get = axios.get } = {}) {
   const packages = runtimePackages(triple);
   if (!packages) return false;
   const dir = runtimeDir(home);
   const tmp = `${dir}.tmp-${process.pid}`;
+  const isInstalled = () => fs.existsSync(path.join(dir, 'package.json'));
+  const replacing = isInstalled();
   fs.rmSync(tmp, { recursive: true, force: true });
   try {
     for (const pkg of packages) {
@@ -95,8 +122,13 @@ export async function installRuntime({ home = REMOTE_CONFIG_DIR, triple, get = a
       extractNpmTarball(gunzipSync(tgz), path.join(tmp, 'node_modules', ...pkg.name.split('/')));
     }
     fs.writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'aivin-wrtc-runtime', private: true }));
+    // Tiến trình khác vừa cài xong trong lúc mình tải: dùng bản đó, không xoá thư viện họ đang mở.
+    if (!replacing && isInstalled()) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      return true;
+    }
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(tmp, dir);
+    await renameWithRetry(tmp, dir);
     return true;
   } catch (e) {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -104,9 +136,25 @@ export async function installRuntime({ home = REMOTE_CONFIG_DIR, triple, get = a
   }
 }
 
+/**
+ * Bản một tệp (Bun) không đọc `package.json` lúc chạy nên không biết `main`: gói có tệp vào ở `lib/` báo "Cannot find module" dù nằm ngay đó
+ * (25/12/2026: mọi máy cài bản một tệp đều tụt xuống JPEG). Đặt thêm `index.js` trỏ tới tệp vào thật. Không bật `autoloadPackageJson` lúc
+ * đóng gói: cờ đó cho `package.json` + `node_modules` của thư mục đang đứng chen mã vào CLI.
+ */
+function addIndexEntries(dir) {
+  for (const { name } of runtimePackages() || []) {
+    const pkgDir = path.join(dir, 'node_modules', ...name.split('/'));
+    const index = path.join(pkgDir, 'index.js');
+    if (fs.existsSync(index) || !fs.existsSync(path.join(pkgDir, 'package.json'))) continue;
+    const { main } = JSON.parse(fs.readFileSync(path.join(pkgDir, 'package.json'), 'utf8'));
+    if (main) fs.writeFileSync(index, `module.exports = require(${JSON.stringify(`./${main}`)});\n`);
+  }
+}
+
 function loadFromDir(dir, log = () => {}) {
   if (!fs.existsSync(path.join(dir, 'package.json'))) return null;
   try {
+    addIndexEntries(dir);
     return createRequire(path.join(dir, 'package.json'))('@roamhq/wrtc');
   } catch (e) {
     log(`Không nạp được WebRTC runtime ở ${dir}: ${e?.message || e}`);
@@ -133,6 +181,7 @@ export function createWebRtcRuntimeLoader({ home = REMOTE_CONFIG_DIR, importNpm 
     const npm = await importNpm().catch(() => null);
     const npmRuntime = npm?.RTCPeerConnection ? npm : npm?.default?.RTCPeerConnection ? npm.default : null;
     if (npmRuntime) return npmRuntime;
+    cleanStaleTmp(home);
     const cached = loadFromDir(runtimeDir(home), log);
     if (cached) return cached;
     if (process.env.AIVIN_NO_WRTC_DOWNLOAD === '1' || !runtimePackages()) return null;
