@@ -129,7 +129,8 @@ function npmPublish() {
   }
 }
 
-const NPM_VISIBLE_TRIES = 20;
+// Khong nguoi truc: cli-release.ps1 tu cho va xac minh npm trong quy thoi gian cua luot Deploy, khong cho lan nua o day.
+const NPM_VISIBLE_TRIES = UNATTENDED ? 1 : 20;
 const NPM_VISIBLE_POLL_MS = 15_000;
 const npmViewVersion = () => {
   try { return execSync(`npm view ${pkg.name}@${pkg.version} version`, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { return ''; }
