@@ -1704,3 +1704,6 @@ aivin automation run <id> --revision <rev>                      # run once now; 
 
 `draft` never schedules, runs or sends; the same `--ref` returns the same job. `--revision` comes from the last `get` / `preview`: if the
 job changed since, `test` and `activate` are refused. Tasks that need tools while running cannot be previewed.
+
+`draft`, `preview` and `test` run in the background on the server: the CLI checks back until the result is ready (3 minutes for
+`draft` / `preview`, 10 for `test`). If it stops waiting, run the same command again.

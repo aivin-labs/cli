@@ -104,3 +104,49 @@ test('a test send that is not verified exits non-zero but still prints the resul
     },
   );
 });
+
+test('preview runs in the background and prints only the finished result', async () => {
+  const preview = { messages: [{ app: 'facebook', recipient: 'Group', text: 'hello' }], condition_met: true, revision: 'r' };
+  const pending = { task_id: 't1' };
+  let checks = 0;
+  await withServer(
+    (req) => {
+      if (req.method === 'POST') return { status: 202, json: pending };
+      return { json: ++checks === 1 ? pending : preview };
+    },
+    async (url, requests) => {
+      const out = await aivin(url, ['automation', 'preview', 'j1', '--json']);
+      assert.equal(out.code, 0, out.stderr);
+      assert.deepEqual(JSON.parse(out.stdout.trim().split('\n').at(-1)), preview);
+      assert.deepEqual(requests[0], { method: 'POST', url: '/automation/external/j1/preview', body: { background: true } });
+      assert.deepEqual(requests.slice(1).map((r) => `${r.method} ${r.url}`), Array(2).fill('GET /automation/external/j1/task/t1'));
+    },
+  );
+});
+
+test('a background test send is polled, not sent again, and keeps its exit code', async () => {
+  const result = { sent: true, verified: false, detail: 'not read back' };
+  await withServer(
+    (req) => (req.method === 'POST' ? { status: 202, json: { task_id: 't2' } } : { json: result }),
+    async (url, requests) => {
+      const out = await aivin(url, ['automation', 'test', 'j1', '--to=Me', '--revision=r', '--json']);
+      assert.equal(out.code, 1);
+      assert.match(out.stdout, /not read back/);
+      assert.deepEqual(requests[0].body, { to: 'Me', revision: 'r', background: true });
+      assert.equal(requests.filter((r) => r.method === 'POST').length, 1);
+    },
+  );
+});
+
+test('a background preview that fails reports the server code', async () => {
+  await withServer(
+    (req) => (req.method === 'POST'
+      ? { status: 202, json: { task_id: 't3' } }
+      : { status: 503, json: { statusCode: 503, code: 'AUTOMATION.EXTERNAL_TASK_FAILED', message: 'Preview failed' } }),
+    async (url) => {
+      const out = await aivin(url, ['automation', 'preview', 'j1', '--json']);
+      assert.equal(out.code, 1);
+      assert.match(out.stderr, /check the preview: Preview failed \[AUTOMATION\.EXTERNAL_TASK_FAILED\]/);
+    },
+  );
+});

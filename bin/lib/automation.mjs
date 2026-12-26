@@ -12,7 +12,9 @@ const ROUTE = '/automation/external';
 const READ_TIMEOUT_MS = 60_000;
 /** Dựng nháp và xem trước phải chờ model; gửi thử chờ cả lượt gửi + đọc lại trên trình duyệt. */
 const COMPOSE_TIMEOUT_MS = 180_000;
-const DRAFT_POLL_INTERVAL_MS = 2_000;
+const POLL_INTERVAL_MS = 2_000;
+/** Lượt hỏi cuối sát hạn vẫn đủ thời gian nhận trả lời: máy chủ chỉ trả kết quả chạy nền một lần. */
+const POLL_MIN_TIMEOUT_MS = 10_000;
 const SEND_TIMEOUT_MS = 600_000;
 
 function required(options, name, flag = name) {
@@ -50,6 +52,29 @@ async function call(action, { method = 'post', path, body, timeout = READ_TIMEOU
 
 const jobPath = (id, action) => `${encodeURIComponent(String(id).trim())}${action ? `/${action}` : ''}`;
 
+/**
+ * Máy chủ nhận việc rồi trả mã chờ (`ticket`): hỏi lại tới khi có kết quả, để không request nào bị giữ quá giới hạn proxy (HTTP 524).
+ * Máy chủ cũ trả thẳng kết quả.
+ */
+async function awaitResult(first, { ticket, pathOf, action, deadline, stillRunning }) {
+  let out = first;
+  while (out[ticket]) {
+    const path = pathOf(encodeURIComponent(out[ticket]));
+    await delay(Math.max(0, Math.min(POLL_INTERVAL_MS, deadline - Date.now())));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error(stillRunning);
+    out = await call(action, { method: 'get', path, timeout: Math.max(POLL_MIN_TIMEOUT_MS, Math.min(READ_TIMEOUT_MS, remaining)) });
+  }
+  return out;
+}
+
+/** Xem trước / gửi thử chạy nền trên máy chủ. */
+async function runTask(id, name, { action, checkAction, body, timeout, stillRunning }) {
+  const deadline = Date.now() + timeout;
+  const first = await call(action, { path: jobPath(id, name), body: { ...body, background: true }, timeout });
+  return awaitResult(first, { ticket: 'task_id', pathOf: (task) => jobPath(id, `task/${task}`), action: checkAction, deadline, stillRunning });
+}
+
 function print(out, options, render) {
   if (options.json) console.log(JSON.stringify(out));
   else render(out);
@@ -84,7 +109,7 @@ export async function automationDraftCmd(options = {}) {
     : findProjectWorkspace(await listWorkspaces(serverUrl, authHeaders), projectId);
 
   const deadline = Date.now() + COMPOSE_TIMEOUT_MS;
-  let job = await call('save the draft', {
+  const accepted = await call('save the draft', {
     path: 'draft',
     timeout: COMPOSE_TIMEOUT_MS,
     body: {
@@ -98,16 +123,13 @@ export async function automationDraftCmd(options = {}) {
       ...(options.factsKey ? { facts_key: options.factsKey } : {}),
     },
   });
-  // Older backends return the completed job directly and ignore the background flag.
-  if (job.draft_id) {
-    const path = `draft/${encodeURIComponent(job.draft_id)}`;
-    while (job.draft_id) {
-      await delay(Math.min(DRAFT_POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())));
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new Error('AIVIN is still preparing the draft. Run the same command with the same --ref to check it again.');
-      job = await call('check the draft', { method: 'get', path, timeout: Math.min(READ_TIMEOUT_MS, remaining) });
-    }
-  }
+  const job = await awaitResult(accepted, {
+    ticket: 'draft_id',
+    pathOf: (draft) => `draft/${draft}`,
+    action: 'check the draft',
+    deadline,
+    stillRunning: 'AIVIN is still preparing the draft. Run the same command with the same --ref to check it again.',
+  });
   return print(job, options, renderJob);
 }
 
@@ -117,7 +139,12 @@ export async function automationGetCmd(id, options = {}) {
 }
 
 export async function automationPreviewCmd(id, options = {}) {
-  const preview = await call('preview the job', { path: jobPath(id, 'preview'), timeout: COMPOSE_TIMEOUT_MS });
+  const preview = await runTask(id, 'preview', {
+    action: 'preview the job',
+    checkAction: 'check the preview',
+    timeout: COMPOSE_TIMEOUT_MS,
+    stillRunning: 'AIVIN is still preparing the preview. Run the same command again to check it.',
+  });
   return print(preview, options, (out) => {
     for (const m of out.messages ?? []) console.log(`${chalk.bold(`${m.app} → ${m.recipient}`)}\n${m.text}\n`);
     if (out.condition_met === false) console.log(chalk.yellow('The send condition is not met right now: a run would send nothing.'));
@@ -128,7 +155,13 @@ export async function automationPreviewCmd(id, options = {}) {
 export async function automationTestCmd(id, options = {}) {
   const to = required(options, 'to');
   const revision = required(options, 'revision');
-  const result = await call('send the test', { path: jobPath(id, 'test'), body: { to, revision }, timeout: SEND_TIMEOUT_MS });
+  const result = await runTask(id, 'test', {
+    action: 'send the test',
+    checkAction: 'check the test',
+    body: { to, revision },
+    timeout: SEND_TIMEOUT_MS,
+    stillRunning: 'AIVIN is still sending the test. Run the same command again to check it.',
+  });
   print(result, options, (out) => console.log(`${out.verified ? '✅' : '❌'} ${out.detail}`));
   // Chưa gửi được / chưa xác minh được là thất bại với script, dù máy chủ trả lời bình thường.
   if (!result.verified) process.exitCode = 1;
