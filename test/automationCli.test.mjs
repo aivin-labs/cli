@@ -44,8 +44,28 @@ test('draft finds the workspace of the project and prints the job as one JSON ob
       assert.deepEqual(JSON.parse(out.stdout.trim().split('\n').at(-1)), job);
       assert.deepEqual(requests.at(-1), {
         method: 'POST', url: '/automation/external/draft',
-        body: { project_id: 'p1', workspace_id: 'w1', agent_id: 'a1', ref: 'k1', prompt: 'hello', facts_key: 'facts' },
+        body: { project_id: 'p1', workspace_id: 'w1', agent_id: 'a1', ref: 'k1', prompt: 'hello', background: true, facts_key: 'facts' },
       });
+    },
+  );
+});
+
+test('draft polls an accepted request and only prints the completed job', async () => {
+  const job = { id: 'j1', state: 'draft', revision: 'r' };
+  const pending = { draft_id: '9e20eb09-0fd5-4697-ab0c-7f9416516b18' };
+  let checks = 0;
+  await withServer(
+    (req) => {
+      if (req.url === '/workspace/list') return { json: [{ id: 'w1', agents: [{ id: 'a1' }], projects: [{ id: 'p1' }] }] };
+      if (req.method === 'POST') return { status: 202, json: pending };
+      return { json: ++checks === 1 ? pending : job };
+    },
+    async (url, requests) => {
+      const out = await aivin(url, ['automation', 'draft', '--project=p1', '--ref=k1', '--prompt=hello', '--json']);
+      assert.equal(out.code, 0, out.stderr);
+      assert.deepEqual(JSON.parse(out.stdout.trim().split('\n').at(-1)), job);
+      assert.equal(requests.filter((r) => r.method === 'POST').length, 1);
+      assert.deepEqual(requests.slice(-2).map((r) => r.url), Array(2).fill(`/automation/external/draft/${pending.draft_id}`));
     },
   );
 });

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import chalk from 'chalk';
+import { setTimeout as delay } from 'node:timers/promises';
 import { listWorkspaces, missionAuthHeaders, missionServerUrl, resolveAgentId, resolveWorkspace } from './workspace.mjs';
 
 /**
@@ -11,6 +12,7 @@ const ROUTE = '/automation/external';
 const READ_TIMEOUT_MS = 60_000;
 /** Dựng nháp và xem trước phải chờ model; gửi thử chờ cả lượt gửi + đọc lại trên trình duyệt. */
 const COMPOSE_TIMEOUT_MS = 180_000;
+const DRAFT_POLL_INTERVAL_MS = 2_000;
 const SEND_TIMEOUT_MS = 600_000;
 
 function required(options, name, flag = name) {
@@ -81,7 +83,8 @@ export async function automationDraftCmd(options = {}) {
     ? await resolveWorkspace(serverUrl, authHeaders, options.workspace)
     : findProjectWorkspace(await listWorkspaces(serverUrl, authHeaders), projectId);
 
-  const job = await call('save the draft', {
+  const deadline = Date.now() + COMPOSE_TIMEOUT_MS;
+  let job = await call('save the draft', {
     path: 'draft',
     timeout: COMPOSE_TIMEOUT_MS,
     body: {
@@ -90,10 +93,21 @@ export async function automationDraftCmd(options = {}) {
       agent_id: resolveAgentId(workspace, options.agent),
       ref,
       prompt,
+      background: true,
       ...(options.schedule ? { schedule: options.schedule } : {}),
       ...(options.factsKey ? { facts_key: options.factsKey } : {}),
     },
   });
+  // Older backends return the completed job directly and ignore the background flag.
+  if (job.draft_id) {
+    const path = `draft/${encodeURIComponent(job.draft_id)}`;
+    while (job.draft_id) {
+      await delay(Math.min(DRAFT_POLL_INTERVAL_MS, Math.max(0, deadline - Date.now())));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error('AIVIN is still preparing the draft. Run the same command with the same --ref to check it again.');
+      job = await call('check the draft', { method: 'get', path, timeout: Math.min(READ_TIMEOUT_MS, remaining) });
+    }
+  }
   return print(job, options, renderJob);
 }
 
