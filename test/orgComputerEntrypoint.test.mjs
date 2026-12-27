@@ -5,7 +5,7 @@ import { spawnSync } from 'child_process';
 
 const SRC = fs.readFileSync(new URL('../deploy/org-computer/entrypoint.sh', import.meta.url), 'utf8');
 
-test('entrypoint: daemon LightCode có LCAGENT_DATA_DIR trong /var/lib/aivin-lc (không rơi về /data), tạo + chown + 0700 trước khi chạy', () => {
+test('entrypoint: daemon Antory có LCAGENT_DATA_DIR trong /var/lib/aivin-lc (không rơi về /data), tạo + chown + 0700 trước khi chạy', () => {
   assert.match(SRC, /LC_DATA_DIR=\/var\/lib\/aivin-lc\/data/);
   const env = SRC.match(/LC_ENV="([^"]*)"/)?.[1] ?? '';
   assert.match(env, /LCAGENT_DATA_DIR=\$LC_DATA_DIR/);

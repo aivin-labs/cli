@@ -2246,7 +2246,7 @@ program
 
 const storeCommand = program
   .command('store')
-  .description('Read and save shared LightCode key-value notes in a project store (keys always under lightcode/; no delete command)');
+  .description('Read and save shared Antory key-value notes in a project store (keys always under lightcode/; no delete command)');
 
 storeCommand
   .command('get')
@@ -2588,13 +2588,13 @@ agentCommand
 
 agentCommand
   .command('ensure-lightcode')
-  .description('Make sure you have your own personal "LightCode" agent (safe to repeat: never creates a second one)')
+  .description('Make sure you have your own personal "Antory" agent (safe to repeat: never creates a second one)')
   .option('--json', 'Print one JSON object {agent_id, name, created} for another program to read')
   .action(async (options) => {
     try {
       const agent = await ensureLightcodeAgent({ serverUrl: missionServerUrl(), apiKey: process.env.API_KEY });
       if (options.json) return console.log(JSON.stringify(agent));
-      console.log(chalk.green(agent.created ? `✅ Created your LightCode agent "${agent.name}"` : `✅ Your LightCode agent "${agent.name}" already exists`));
+      console.log(chalk.green(agent.created ? `✅ Created your Antory agent "${agent.name}"` : `✅ Your Antory agent "${agent.name}" already exists`));
       console.log(chalk.gray(`   ID: ${agent.agent_id}`));
     } catch (error) {
       console.error(chalk.red('❌'), error.message);

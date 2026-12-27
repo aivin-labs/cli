@@ -12,7 +12,7 @@ const tool = (fetchImpl, created = []) => buildLocalImageTool({
   schema: () => ({}), str: () => ({}), num: () => ({}), fetchImpl,
 });
 
-test('llm.image: trả đường dẫn LightCode đã lưu, ghi để hoàn tác', async () => {
+test('llm.image: trả đường dẫn Antory đã lưu, ghi để hoàn tác', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'img-'));
   const saved = path.join(dir, 'a-1.png');
   const created = [];
@@ -27,7 +27,7 @@ test('llm.image: trả đường dẫn LightCode đã lưu, ghi để hoàn tác
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('llm.image: hết lượt / bản LightCode cũ → lỗi', async () => {
+test('llm.image: hết lượt / bản Antory cũ → lỗi', async () => {
   const t = tool(async () => ({ ok: false, status: 404, json: async () => { throw new Error('html'); } }));
   await assert.rejects(t.handler({ prompt: 'p', destinationPath: 'x.png' }, {}, {}), /404/);
 });

@@ -69,7 +69,7 @@ export function buildAccountSyncTools() {
   return [
     // `sensitive`: kết quả (khoá + đăng nhập niêm phong) chỉ ở bộ nhớ, không vào hộp gửi trên đĩa. BE không gửi `idem_key` cho công cụ này.
     { name: ACCOUNT_SYNC_TOOL, group: ToolGroup.PROC, internal: true, sensitive: true, handler: (a, _c, env) => lightcodeAccountSync(a, env),
-      description: 'BE-only: copy an AI account login (Claude, Codex, Gemini) between this LightCode and the owner\'s AIVIN Cloud Computer (list, key, export, import, remove).',
+      description: 'BE-only: copy an AI account login (Claude, Codex, Gemini) between this Antory and the owner\'s AIVIN Cloud Computer (list, key, export, import, remove).',
       input_schema: { type: 'object', properties: {
         op: { type: 'string', enum: [...OPS] },
         account_id: { type: 'string' }, provider: { type: 'string' }, recipient_key: { type: 'object' }, sealed: { type: 'object' }, replace: { type: 'boolean' },

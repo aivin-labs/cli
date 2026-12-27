@@ -52,13 +52,13 @@ function runCli(serverUrl, { apiKey, args = ['agent', 'ensure-lightcode', '--jso
   });
 }
 
-const RESULT = { agent_id: 'a1', name: 'LightCode · Lan', created: true, nickname: 'lightcode_u1', workspace_id: 'ws1', edit_url: '/agent/lightcode_u1' };
+const RESULT = { agent_id: 'a1', name: 'Antory · Lan', created: true, nickname: 'lightcode_u1', workspace_id: 'ws1', edit_url: '/agent/lightcode_u1' };
 
 test('ensure-lightcode --json: đúng một object 3 trường, một POST kèm API key + tenant', async () => {
   await withServer({ body: RESULT }, async (url, calls) => {
     const out = await runCli(url, { apiKey: 'acme-ak-secret' });
     assert.equal(out.code, 0, out.stderr);
-    assert.equal(out.stdout, `${JSON.stringify({ agent_id: 'a1', name: 'LightCode · Lan', created: true })}\n`);
+    assert.equal(out.stdout, `${JSON.stringify({ agent_id: 'a1', name: 'Antory · Lan', created: true })}\n`);
     assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), ['POST /ai-staff/ensure-lightcode']);
     assert.equal(calls[0].headers.authorization, 'Bearer acme-ak-secret');
     assert.equal(calls[0].headers['x-client-slug'], 'acme');
@@ -69,7 +69,7 @@ test('ensure-lightcode --json: nhận cả thân bọc data; gọi lại → cre
   await withServer({ body: { data: { ...RESULT, created: false } } }, async (url) => {
     const out = await runCli(url, { apiKey: 'acme-ak-secret' });
     assert.equal(out.code, 0, out.stderr);
-    assert.deepEqual(JSON.parse(out.stdout), { agent_id: 'a1', name: 'LightCode · Lan', created: false });
+    assert.deepEqual(JSON.parse(out.stdout), { agent_id: 'a1', name: 'Antory · Lan', created: false });
   });
 });
 
@@ -77,7 +77,7 @@ test('ensure-lightcode (không --json): in câu dễ đọc, không phải JSON'
   await withServer({ body: RESULT }, async (url) => {
     const out = await runCli(url, { apiKey: 'acme-ak-secret', args: ['agent', 'ensure-lightcode'] });
     assert.equal(out.code, 0, out.stderr);
-    assert.match(out.stdout, /Created your LightCode agent/);
+    assert.match(out.stdout, /Created your Antory agent/);
   });
 });
 
@@ -92,12 +92,12 @@ test('ensure-lightcode: chưa đăng nhập → thoát khác 0, stdout rỗng, k
 });
 
 for (const [name, reply, pattern] of [
-  ['máy chủ chưa có endpoint', { status: 404 }, /chưa hỗ trợ agent LightCode/],
-  ['máy chủ chưa bật tính năng', { status: 503 }, /chưa bật agent LightCode/],
+  ['máy chủ chưa có endpoint', { status: 404 }, /chưa hỗ trợ agent Antory/],
+  ['máy chủ chưa bật tính năng', { status: 503 }, /chưa bật agent Antory/],
   ['API key hết hiệu lực', { status: 401 }, /không còn hiệu lực/],
   ['chạm trần giấy phép', { status: 403, body: { message: 'Đã chạm trần agent', i18n: 'INFRA.LICENSE_LIMIT_REACHED' } }, /Đã chạm trần agent/],
   ['máy chủ lỗi', { status: 500, body: { message: 'boom' } }, /boom/],
-  ['phản hồi không có agent_id', { body: { ok: true } }, /không trả agent LightCode/],
+  ['phản hồi không có agent_id', { body: { ok: true } }, /không trả agent Antory/],
 ]) {
   test(`ensure-lightcode: ${name} → lỗi ra stderr, stdout rỗng`, async () => {
     await withServer(reply, async (url) => {
@@ -115,5 +115,5 @@ test('ensure-lightcode: không nối được máy chủ → lỗi ra stderr', a
   const out = await runCli(closed, { apiKey: 'acme-ak-secret' });
   assert.notEqual(out.code, 0);
   assert.equal(out.stdout, '');
-  assert.match(out.stderr, /Không tạo \/ kiểm tra được agent LightCode/);
+  assert.match(out.stderr, /Không tạo \/ kiểm tra được agent Antory/);
 });

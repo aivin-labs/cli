@@ -8,7 +8,7 @@ import { lightcodeAnnounceState, lightcodeStatus } from '../bin/lib/remote/light
 
 const fakeLc = (over = {}) => ({
   id: 'lightcode',
-  label: 'LightCode',
+  label: 'Antory',
   kind: 'http',
   dynamic: true,
   find: () => ({ bin: 'http://127.0.0.1:4190', version: '2.5.0', connector: { port: 4190, key: 'k_local', ...over } }),
@@ -39,7 +39,7 @@ test('completeViaLightcodeHttp: gửi tier + effort, không gửi model, chỉ g
     { agent: 'lightcode', prompt: 'Hi', tier: 'hard', effort: 'high', model: 'auto' },
     { onOutput: (stream, text) => chunks.push([stream, text]) },
   );
-  assert.equal('model' in sentBodies[0], false, 'không gửi model sang LightCode');
+  assert.equal('model' in sentBodies[0], false, 'không gửi model sang Antory');
   assert.equal('provider' in sentBodies[0], false, 'không gửi provider khi không chọn');
   assert.equal(sentBodies[0].tier, 'hard');
   assert.equal(sentBodies[0].effort, 'high');
@@ -52,7 +52,7 @@ test('completeViaLightcodeHttp: gửi tier + effort, không gửi model, chỉ g
   assert.equal(sentBodies[1].tier, 'medium');
 
   await llm.complete({ agent: 'lightcode', prompt: 'Hi', tier: 'light', provider: 'auto' });
-  assert.equal('provider' in sentBodies[2], false, 'provider=auto cũng bỏ qua để LightCode tự định tuyến');
+  assert.equal('provider' in sentBodies[2], false, 'provider=auto cũng bỏ qua để Antory tự định tuyến');
 });
 
 test('completeViaLightcodeHttp: phân biệt reserved / disabled / busy ở cả HTTP lẫn NDJSON stream', async () => {

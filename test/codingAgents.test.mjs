@@ -396,12 +396,12 @@ test('REPORT.md sai khuôn → nhắc agent ghi lại MỘT lần trong cùng ph
   assert.equal(calls.length, 2, 'chỉ nhắc một lần');
 });
 
-test('cổng AI tạm (ai_gateway): chỉ job LightCode nhận; không có thì không đổi; claude không nhận; khoá không vào argv / env / job.json / đầu ra', async () => {
+test('cổng AI tạm (ai_gateway): chỉ job Antory nhận; không có thì không đổi; claude không nhận; khoá không vào argv / env / job.json / đầu ra', async () => {
   const KEY = 'wes-ak-SECRET-0123456789';
   const gw = { baseUrl: 'https://be.example/v1', apiKey: KEY, model: 'aivin-default', expiresAt: new Date(Date.now() + 3600_000).toISOString() };
   const seen = [];
   const lc = {
-    id: 'lightcode', label: 'LightCode', candidates: () => [],
+    id: 'lightcode', label: 'Antory', candidates: () => [],
     args: (opts) => { seen.push(opts); return ['--job', '{}']; },
     parse(job, msg) {
       if (msg.sid) job.session_id = msg.sid;

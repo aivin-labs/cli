@@ -5,7 +5,7 @@ import { lightcodeRemoteGrant } from '../bin/lib/remote/lightcodeAgent.mjs';
 const connector = { port: 4611, key: 'k' };
 const answer = (status, body) => async () => ({ ok: status < 400, status, json: async () => body });
 
-test('grant: trả địa chỉ + token khi LightCode đồng ý', async () => {
+test('grant: trả địa chỉ + token khi Antory đồng ý', async () => {
   const res = await lightcodeRemoteGrant({ connector, fetchImpl: answer(200, { url: 'https://a.lightcode.live', token: 'lcd_x', host_name: 'PC' }) });
   assert.deepEqual(res, { ok: true, url: 'https://a.lightcode.live', token: 'lcd_x', host_name: 'PC' });
 });

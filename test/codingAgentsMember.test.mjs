@@ -56,7 +56,7 @@ test('máy tổ chức: adapter memberAware tự dựng tiến trình và nhận
   const r1 = await runner.run({ prompt: 'x', agent: 'own', cwd: root, wait_ms: 5000 }, {}, { roots: [root] });
   assert.equal(r1.status, 'done');
   assert.equal(adapterSpawn.length, 1);
-  assert.deepEqual(JSON.parse(adapterSpawn[0].argv[1]), { uid: 10001, gid: 10000, home: '/home/u0123456789ab' }, 'LightCode nhận đúng tài khoản, không có name');
+  assert.deepEqual(JSON.parse(adapterSpawn[0].argv[1]), { uid: 10001, gid: 10000, home: '/home/u0123456789ab' }, 'Antory nhận đúng tài khoản, không có name');
   assert.equal(memberCalls.length, 0, 'adapter memberAware không bị bọc bằng memberSpawner');
 
   const r2 = await runner.run({ prompt: 'y', agent: 'plain', cwd: root, wait_ms: 5000 }, {}, { roots: [root] });

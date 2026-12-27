@@ -54,7 +54,7 @@ ARG LIGHTCODE_VERSION
 ARG LIGHTCODE_SHA256
 COPY deploy/org-computer/lightcode/ /opt/lightcode-dist/
 RUN set -e; \
-    if [ -z "${LIGHTCODE_VERSION:-}" ]; then echo "Bỏ qua LightCode (LIGHTCODE_VERSION chưa đặt)"; \
+    if [ -z "${LIGHTCODE_VERSION:-}" ]; then echo "Bỏ qua Antory (LIGHTCODE_VERSION chưa đặt)"; \
     else \
       TARBALL="/opt/lightcode-dist/lightcode-server-${LIGHTCODE_VERSION}.tar.gz"; \
       if [ ! -f "$TARBALL" ]; then echo "LIGHTCODE_VERSION=${LIGHTCODE_VERSION} nhưng không thấy $TARBALL — chạy pack-lightcode.mjs trước" >&2; exit 1; fi; \

@@ -92,7 +92,7 @@ export function createLicenseRenewHandler({ file = licenseFilePath(), now = () =
     if (!checked.ok) { log(`${LOG_TAG} từ chối: ${checked.reason}`); reply({ ok: false, reason: checked.reason }); return checked; }
     const res = write(file, checked.token);
     // Chỉ ghi mã lý do cố định — không bao giờ token / đường dẫn.
-    log(res.ok ? `${LOG_TAG} đã gia hạn vé LightCode` : `${LOG_TAG} ghi vé thất bại: ${res.reason}`);
+    log(res.ok ? `${LOG_TAG} đã gia hạn vé Antory` : `${LOG_TAG} ghi vé thất bại: ${res.reason}`);
     reply(res.ok ? { ok: true } : { ok: false, reason: res.reason });
     return res;
   };

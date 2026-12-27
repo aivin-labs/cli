@@ -59,9 +59,9 @@ unset AIVIN_LIGHTCODE_LICENSE_KEY AIVIN_LIGHTCODE_MACHINE_ID
 # MẶC ĐỊNH TẮT: daemon aivin-lc không đọc được home 0700 của thành viên (LightCode chưa có runAs) → chỉ chạy khi AIVIN_LIGHTCODE_ORG_JOBS=1.
 # Tắt: không khởi động daemon, CLI không quảng bá LightCode → org dùng đường Claude Code / Codex như cũ.
 if [ "${AIVIN_LIGHTCODE_ORG_JOBS:-0}" != "1" ]; then
-  log "LightCode: tắt (AIVIN_LIGHTCODE_ORG_JOBS != 1) — bỏ qua daemon"
+  log "Antory: tắt (AIVIN_LIGHTCODE_ORG_JOBS != 1) — bỏ qua daemon"
 elif [ -f /opt/lightcode/index.js ]; then
-  log "LightCode: đang khởi động daemon headless..."
+  log "Antory: đang khởi động daemon headless..."
   export LIGHTCODE_HEADLESS_CONNECTOR_FILE=/var/lib/aivin-lc/.lightcode/connector.json
   mkdir -p /var/lib/aivin-lc/.lightcode
   chown aivin-lc:aivin-lc /var/lib/aivin-lc/.lightcode
@@ -86,7 +86,7 @@ elif [ -f /opt/lightcode/index.js ]; then
     if printf '%s' "$lc_host" | grep -Eq '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'; then
       case ",$LC_GATEWAY_HOSTS," in *",$lc_host,"*) ;; *) LC_GATEWAY_HOSTS="$LC_GATEWAY_HOSTS,$lc_host" ;; esac
     elif [ -n "$lc_host" ]; then
-      log "LightCode: bỏ host cổng AI không hợp lệ"
+      log "Antory: bỏ host cổng AI không hợp lệ"
     fi
   done <<EOF_HOSTS
 $lc_server_host
@@ -100,7 +100,7 @@ EOF_HOSTS
       --inh-caps=+setuid,+setgid,+kill --ambient-caps=+setuid,+setgid,+kill \
       sh -c "$LC_CMD" &
   else
-    log "CẢNH BÁO LightCode: thiếu setpriv — daemon không đổi được sang tài khoản thành viên, job LightCode sẽ thất bại (không chạy dưới daemon)"
+    log "CẢNH BÁO Antory: thiếu setpriv — daemon không đổi được sang tài khoản thành viên, job Antory sẽ thất bại (không chạy dưới daemon)"
     su -s /bin/sh -c "$LC_CMD" aivin-lc &
   fi
   LC_PID=$!
@@ -110,12 +110,12 @@ EOF_HOSTS
     sleep 1; lc_wait=$((lc_wait + 1))
   done
   if [ -f /var/lib/aivin-lc/.lightcode/connector.json ]; then
-    log "LightCode: daemon sẵn sàng (pid=$LC_PID)"
+    log "Antory: daemon sẵn sàng (pid=$LC_PID)"
   else
-    log "CẢNH BÁO LightCode: daemon chưa mở connector sau ${lc_wait} s — tiếp tục không có LightCode"
+    log "CẢNH BÁO Antory: daemon chưa mở connector sau ${lc_wait} s — tiếp tục không có Antory"
   fi
 else
-  log "LightCode: không có bundle trong image — bỏ qua"
+  log "Antory: không có bundle trong image — bỏ qua"
 fi
 
 exec node /opt/aivin-cli/bin/cli.mjs remote start --multi-user "$@"

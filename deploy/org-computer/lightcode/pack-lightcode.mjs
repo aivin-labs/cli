@@ -33,7 +33,7 @@ export function parseArgs(argv) {
     else if (argv[i] === '--skip-bundle') out.skipBundle = true;
     else throw new Error(`Tham số lạ: ${argv[i]}`);
   }
-  if (!out.src) throw new Error('Thiếu --src <thư mục gốc mã nguồn LightCode>');
+  if (!out.src) throw new Error('Thiếu --src <thư mục gốc mã nguồn Antory>');
   return out;
 }
 

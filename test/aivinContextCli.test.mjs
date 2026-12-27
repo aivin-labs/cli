@@ -80,7 +80,7 @@ const RAW_TASK = {
   step: 'Thực hiện',
   description: 'Xử lý callback và lưu lịch sử.',
   workspace_id: 'ws1',
-  handler_history: [{ member_id: 'u1', member_name: 'LightCode · Lan' }],
+  handler_history: [{ member_id: 'u1', member_name: 'Antory · Lan' }],
   comments: [
     { id: 'c1', user_name: 'Lan', content: 'Ưu tiên mobile-first nhé', created_at: '2026-11-26T04:00:00.000Z' },
   ],
@@ -101,8 +101,8 @@ test('aivin task get <id> --json: in một object JSON đủ trường cho aivin
     assert.equal(parsed.title, 'Tích hợp VNPay');
     assert.equal(parsed.status, 'processing');
     assert.equal(parsed.priority, 'high');
-    assert.equal(parsed.assignee_name, 'LightCode · Lan');
-    assert.equal(parsed.assignee, 'LightCode · Lan');
+    assert.equal(parsed.assignee_name, 'Antory · Lan');
+    assert.equal(parsed.assignee, 'Antory · Lan');
     assert.equal(parsed.due_at, '2026-12-01T00:00:00.000Z');
     assert.equal(parsed.parent_id, '680000000000000000000000');
     assert.equal(parsed.workflow_step, 'Thực hiện');

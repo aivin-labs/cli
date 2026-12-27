@@ -59,8 +59,8 @@ const ALWAYS_RISKY_REASON = {
   'office.outlook.send': 'Gửi thư thay bạn',
   'sys.schedule': 'Đặt việc chạy định kỳ trên máy',
   'meeting.start': 'Ghi âm cuộc họp (micro + âm thanh máy) và chụp màn hình',
-  'lightcode.install': 'Cài ứng dụng LightCode (lightcode.live) để thực thi việc lập trình Aivin giao',
-  'lightcode.deploy': 'Phát hành sản phẩm lên môi trường qua quy trình LightCode',
+  'lightcode.install': 'Cài ứng dụng Antory (antory.live) để thực thi việc lập trình Aivin giao',
+  'lightcode.deploy': 'Phát hành sản phẩm lên môi trường qua quy trình Antory',
 };
 
 /**

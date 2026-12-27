@@ -248,7 +248,7 @@ export const ANTIGRAVITY_LLM = Object.freeze({
 
 export const LIGHTCODE_LLM = Object.freeze({
   id: 'lightcode',
-  label: 'LightCode',
+  label: 'Antory',
   kind: 'http',
   dynamic: true,
   find() {
@@ -468,7 +468,7 @@ export function createLocalLlm({
     if (effort && !EFFORTS.includes(effort)) throw invalid(`effort must be one of: ${EFFORTS.join(', ')}`);
     const images = cleanLocalImages(args.images);
     if ((images?.length || args.image_data?.length) && adapter.kind !== 'http') {
-      throw invalid('images are only supported via LightCode');
+      throw invalid('images are only supported via Antory');
     }
     return { adapter, model, effort, images };
   }
@@ -477,25 +477,25 @@ export function createLocalLlm({
     const code = body?.code;
     const resetNote = body?.reset_at ? ` (resets at ${body.reset_at})` : '';
     if (code === 'disabled' || status === 403) {
-      throw failed(body?.error || 'LightCode completion is disabled', LIGHTCODE_DISABLED_ERROR);
+      throw failed(body?.error || 'Antory completion is disabled', LIGHTCODE_DISABLED_ERROR);
     }
     if (code === 'busy' || status === 503) {
-      throw failed(body?.error || 'LightCode is busy', LIGHTCODE_BUSY_ERROR);
+      throw failed(body?.error || 'Antory is busy', LIGHTCODE_BUSY_ERROR);
     }
     if (code === 'invalid_json') {
-      throw failed(body?.error || 'LightCode did not return valid JSON matching json_schema', INVALID_JSON_ERROR);
+      throw failed(body?.error || 'Antory did not return valid JSON matching json_schema', INVALID_JSON_ERROR);
     }
     if (code === 'quota_exceeded' || status === 429) {
       const errCode = body?.reason === 'reserved' ? QUOTA_RESERVED_ERROR : QUOTA_ERROR;
-      throw failed(`${body?.error || 'All LightCode accounts are out of quota'}${resetNote}`, errCode);
+      throw failed(`${body?.error || 'All Antory accounts are out of quota'}${resetNote}`, errCode);
     }
-    throw failed(body?.error || (status ? `LightCode answered ${status}` : 'LightCode completion failed'));
+    throw failed(body?.error || (status ? `Antory answered ${status}` : 'Antory completion failed'));
   }
 
   async function completeViaLightcodeHttp(adapter, args, ctx) {
     const info = binOf(adapter);
     const conn = info?.connector;
-    if (!conn?.port || !conn?.key) throw failed('LightCode is not running on this computer', DeviceErrorCode.NOT_FOUND);
+    if (!conn?.port || !conn?.key) throw failed('Antory is not running on this computer', DeviceErrorCode.NOT_FOUND);
     const startedAt = now();
     const timeoutMs = Math.min(Number(args.timeout_ms) || ctx.timeoutMs || DEFAULT_TIMEOUT_MS, 10 * 60_000);
     const ctrl = new AbortController();
@@ -557,7 +557,7 @@ export function createLocalLlm({
       }
       if (finalMsg && !finalMsg.ok) throwLightcodeError(finalMsg);
       const text = typeof finalMsg?.text === 'string' ? finalMsg.text : accText;
-      if (!text && finalMsg?.json === undefined) throw failed('LightCode returned an empty answer');
+      if (!text && finalMsg?.json === undefined) throw failed('Antory returned an empty answer');
       return {
         text,
         ...(finalMsg?.json !== undefined ? { json: finalMsg.json } : {}),
@@ -574,8 +574,8 @@ export function createLocalLlm({
     } catch (e) {
       if (e instanceof DeviceToolError) throw e;
       if (ctx.signal?.aborted) throw failed('Cancelled', DeviceErrorCode.CANCELLED);
-      if (ctrl.signal.aborted) throw failed(`LightCode timed out after ${timeoutMs} ms`, DeviceErrorCode.CALL_TIMEOUT);
-      throw failed(`LightCode: ${e?.message || e}`);
+      if (ctrl.signal.aborted) throw failed(`Antory timed out after ${timeoutMs} ms`, DeviceErrorCode.CALL_TIMEOUT);
+      throw failed(`Antory: ${e?.message || e}`);
     } finally {
       clearTimeout(timer);
       ctx.signal?.removeEventListener?.('abort', onOuterAbort);
@@ -776,10 +776,10 @@ export function buildLocalLlmTools(llm) {
         system: str('instructions (system prompt) for this request'), prompt: str('the request; or give messages'),
         messages: { type: 'array', description: 'history: [{role: user|assistant, content}] — the last user message is the request when prompt is empty' },
         json_schema: { type: 'object', description: 'JSON Schema the answer must match' },
-        images: { type: 'array', items: { type: 'string' }, description: 'optional local image file paths (max 4, .png/.jpg/.webp/.gif, <=10 MB each; LightCode only)' },
-        image_data: { type: 'array', items: { type: 'object' }, description: 'optional images sent with the request: [{mime, data(base64)}] (LightCode only)' },
+        images: { type: 'array', items: { type: 'string' }, description: 'optional local image file paths (max 4, .png/.jpg/.webp/.gif, <=10 MB each; Antory only)' },
+        image_data: { type: 'array', items: { type: 'object' }, description: 'optional images sent with the request: [{mime, data(base64)}] (Antory only)' },
         model: str('model of that agent (claude: opus | sonnet | haiku…; codex: gpt-…; antigravity: gemini-…, effort picks the variant)'),
-        tier: str('nano | light | medium | code | hard | xhard (used when routing via LightCode)'),
+        tier: str('nano | light | medium | code | hard | xhard (used when routing via Antory)'),
         effort: str(EFFORTS.join(' | ')),
         timeout_ms: { type: 'number', description: 'default 180000, max 600000' },
       }) },

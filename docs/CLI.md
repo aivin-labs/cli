@@ -1516,7 +1516,7 @@ aivin task delete <id>
 
 ## `aivin store`
 
-Read and save shared LightCode key-value notes in a project store (`GET/POST /datastore/store/*`, fixed source `"lightcode"`). Every key is normalized under the `lightcode/` prefix so LightCode notes never collide with other plugins/agents; there is intentionally no delete command.
+Read and save shared Antory key-value notes in a project store (`GET/POST /datastore/store/*`, fixed source `"lightcode"`). Every key is normalized under the `lightcode/` prefix so Antory notes never collide with other plugins/agents; there is intentionally no delete command.
 
 ```bash
 aivin store get --project=<id> --key=decisions/auth --json
@@ -1527,7 +1527,7 @@ aivin store search --project=<id> --query="JWT" --prefix=lightcode/ --json
 
 `list --since=<ISO>` returns only notes updated after that time, **oldest first** (at most 100), plus `has_more`. While `has_more` is `true`, call again with `--since` set to the last item's `updated_at`. Notes sharing one timestamp are never split across pages, so a page can exceed `--limit` only when more than `--limit` notes share a timestamp. For periodic pulls, step the cursor back a few seconds and de-duplicate by `key`. A server without this feature makes the command fail instead of returning unfiltered notes.
 
-`search` matches by meaning and by keyword across all LightCode notes of the project.
+`search` matches by meaning and by keyword across all Antory notes of the project.
 
 `list`/`mine` are scoped to a single project (the backend's real `/task/:projectId/list` route) -
 `--project` defaults to the resolved workspace's first project, and throws if it has none (a
@@ -1616,7 +1616,7 @@ Commands:
   search [options] [query]     Search the AI Staff marketplace for an agent
   install [options] [query]    Search the marketplace and install an agent into a workspace
   make [options]                Create a brand new AI Staff agent
-  ensure-lightcode [options]   Make sure you have your personal LightCode agent (idempotent)
+  ensure-lightcode [options]   Make sure you have your personal Antory agent (idempotent)
   publish [options] [agentId]  Publish an agent you own to the marketplace
 ```
 
@@ -1632,7 +1632,7 @@ aivin agent ensure-lightcode --json                      # {"agent_id":"…","na
 - `install`/`make` default to your personal workspace when `--workspace` is omitted.
 - `make` calls `POST /ai-staff/create`; passing the target workspace at creation time auto-installs
   the new agent there too (no separate `install` call needed).
-- `ensure-lightcode` calls `POST /ai-staff/ensure-lightcode` and is what LightCode runs when you press "Sync with AIVIN".
+- `ensure-lightcode` calls `POST /ai-staff/ensure-lightcode` and is what Antory runs when you press "Sync with AIVIN".
   It is non-interactive and idempotent: one personal agent per user (placed in your Personal workspace, private to it);
   running it again returns the same agent with `created: false`. `--json` prints exactly one object on stdout. Not signed in,
   network errors, a server without the endpoint (404) or with the feature off (503) exit non-zero with the reason on stderr.

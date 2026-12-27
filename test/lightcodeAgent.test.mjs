@@ -41,7 +41,7 @@ const collect = (child) => new Promise((resolve) => {
   child.on('close', (code) => resolve({ code, lines: out.split('\n').filter(Boolean).map((l) => JSON.parse(l)) }));
 });
 
-test('LightCode đứng cuối danh sách agent mặc định; một người dùng; tự định vị', () => {
+test('Antory đứng cuối danh sách agent mặc định; một người dùng; tự định vị', () => {
   assert.equal(DEFAULT_AGENT_ADAPTERS.at(-1), LIGHTCODE_ADAPTER);
   assert.equal(LIGHTCODE_ADAPTER.multiUser, false, 'mặc định TẮT (cờ AIVIN_LIGHTCODE_ORG_JOBS)');
   assert.equal(typeof LIGHTCODE_ADAPTER.locate, 'function');
@@ -71,7 +71,7 @@ test('cờ AIVIN_LIGHTCODE_ORG_JOBS: chỉ "1" mới bật multiUser; locate hea
 
 test('cửa cục bộ: chỉ nhận connector.json đúng app, có khoá, tiến trình còn sống', () => {
   assert.deepEqual(readConnector({ file: connectorFile(INFO), alive: () => true }), INFO);
-  assert.equal(readConnector({ file: connectorFile(INFO), alive: () => false }), null, 'LightCode đã tắt');
+  assert.equal(readConnector({ file: connectorFile(INFO), alive: () => false }), null, 'Antory đã tắt');
   assert.equal(readConnector({ file: connectorFile({ ...INFO, app: 'Other' }), alive: () => true }), null);
   assert.equal(readConnector({ file: connectorFile({ ...INFO, key: '' }), alive: () => true }), null);
   assert.equal(readConnector({ file: path.join(os.tmpdir(), 'nope', 'connector.json') }), null);
@@ -146,7 +146,7 @@ test('aiGateway: gửi theo từng job (ai_gateway, snake_case); hết hạn lú
   assert.equal(bodies[2].ai_gateway, undefined);
 });
 
-test('tham số: một JSON duy nhất, mang luật cấm của hợp đồng tới LightCode', () => {
+test('tham số: một JSON duy nhất, mang luật cấm của hợp đồng tới Antory', () => {
   const argv = LIGHTCODE_ADAPTER.args({ mode: 'accept_edits', resume: SID, allowedTools: ['Bash(npm test)'], addDirs: ['D:\\x'], settings: { permissions: { deny: ['Edit(**/.env)'] } } });
   assert.equal(argv[0], '--job');
   assert.deepEqual(JSON.parse(argv[1]), { mode: 'accept_edits', resume: SID, addDirs: ['D:\\x'], allowedTools: ['Bash(npm test)'], deny: ['Edit(**/.env)'] });
@@ -186,7 +186,7 @@ test('một lượt: gửi job tới cửa cục bộ (Bearer), stream NDJSON ng
   assert.deepEqual(lines.map((l) => l.type), ['init', 'text', 'result']);
 });
 
-test('LightCode từ chối (hết bản dùng thử) → một dòng result lỗi rõ ràng, mã 1', async () => {
+test('Antory từ chối (hết bản dùng thử) → một dòng result lỗi rõ ràng, mã 1', async () => {
   const fetchImpl = async () => ({ ok: false, status: 402, json: async () => ({ error: 'trial ended', code: 'license_required' }) });
   const child = spawnLightcodeTurn(LIGHTCODE_ADAPTER.args({}), {}, { fetchImpl, ensure: async () => INFO });
   const done = collect(child);
@@ -196,7 +196,7 @@ test('LightCode từ chối (hết bản dùng thử) → một dòng result l�
   assert.deepEqual(lines, [{ type: 'result', ok: false, answer: 'trial ended', stop_reason: 'license_required' }]);
 });
 
-test('chưa cài LightCode → result lỗi not_installed (không treo)', async () => {
+test('chưa cài Antory → result lỗi not_installed (không treo)', async () => {
   const { DeviceToolError } = await import('../bin/lib/remote/sandbox.mjs');
   const { DeviceErrorCode } = await import('../bin/lib/remote/constants.mjs');
   const child = spawnLightcodeTurn(LIGHTCODE_ADAPTER.args({}), {}, { fetchImpl: async () => assert.fail('no fetch'), ensure: async () => { throw new DeviceToolError(DeviceErrorCode.NOT_FOUND, 'not installed'); } });
@@ -207,7 +207,7 @@ test('chưa cài LightCode → result lỗi not_installed (không treo)', async 
   assert.equal(lines[0].stop_reason, 'not_installed');
 });
 
-test('kill = huỷ kết nối (LightCode dừng lượt), close(null) đúng một lần', async () => {
+test('kill = huỷ kết nối (Antory dừng lượt), close(null) đúng một lần', async () => {
   let signal;
   const fetchImpl = (url, init) => { signal = init.signal; return new Promise(() => undefined); };
   const child = spawnLightcodeTurn(LIGHTCODE_ADAPTER.args({}), {}, { fetchImpl, ensure: async () => INFO });
@@ -237,19 +237,19 @@ test('parse: init giữ session_id để vòng sửa nói tiếp; result mang pr
 });
 
 test('latest.yml của electron-builder: chỉ nhận .exe có sha512', () => {
-  const yml = "version: 1.9.0\nfiles:\n  - url: LightCode-Setup-1.9.0.exe\n    sha512: AAA==\n    size: 123456\npath: LightCode-Setup-1.9.0.exe\nsha512: AAA==\nreleaseDate: '2026-11-19'\n";
-  assert.deepEqual(parseLatestYml(yml), { version: '1.9.0', file: 'LightCode-Setup-1.9.0.exe', sha512: 'AAA==', size: 123456 });
+  const yml = "version: 1.9.0\nfiles:\n  - url: Antory-Setup-1.9.0.exe\n    sha512: AAA==\n    size: 123456\npath: Antory-Setup-1.9.0.exe\nsha512: AAA==\nreleaseDate: '2026-11-19'\n";
+  assert.deepEqual(parseLatestYml(yml), { version: '1.9.0', file: 'Antory-Setup-1.9.0.exe', sha512: 'AAA==', size: 123456 });
   assert.equal(parseLatestYml(yml.replace(/\.exe/g, '.sh')), null);
   assert.equal(parseLatestYml('version: 1'), null);
 });
 
-test('cài: tải bộ cài, kiểm SHA-512, chạy /S, bật LightCode; sai checksum → không chạy bộ cài', async () => {
+test('cài: tải bộ cài, kiểm SHA-512, chạy /S, bật Antory; sai checksum → không chạy bộ cài', async () => {
   const bytes = Buffer.from('fake installer bytes');
   const good = createHash('sha512').update(bytes).digest('base64');
   const make = (sha) => {
     const calls = { spawned: [] };
     const fetchImpl = async (url) => (url.endsWith('latest.yml')
-      ? { ok: true, status: 200, text: async () => `version: 1.9.0\npath: LightCode-Setup-1.9.0.exe\nsha512: ${sha}\n` }
+      ? { ok: true, status: 200, text: async () => `version: 1.9.0\npath: Antory-Setup-1.9.0.exe\nsha512: ${sha}\n` }
       : { ok: true, status: 200, body: (async function* gen() { yield bytes; })() });
     const spawnImpl = (bin, args) => {
       calls.spawned.push({ bin, args });
@@ -395,7 +395,7 @@ test('parse v2: progress, question, intervention, usage/cost, quota, violations,
   assert.match(qLine, /Dùng Redis/);
   assert.equal(job.questions.length, 1);
   const iLine = LIGHTCODE_ADAPTER.parse(job, { type: 'intervention', text: 'Để tôi sửa chỗ này' });
-  assert.match(iLine, /took part in LightCode/);
+  assert.match(iLine, /took part in Antory/);
   assert.equal(job.intervened, true);
   LIGHTCODE_ADAPTER.parse(job, {
     seq: 5, type: 'result', ok: false, answer: 'Cần xác nhận', provider: 'claude', agent: 'claude', stop_reason: 'needs_clarification',
@@ -440,7 +440,7 @@ test('lightcodeStatus báo protocol, min_client_protocol, features và capacity'
   assert.equal(st.capacity.max_parallel, 2);
 });
 
-test('reattach sau khi CLI khởi động lại: nối tiếp từ last_seq khi LightCode v2 còn chạy; không mở thì trả null', async () => {
+test('reattach sau khi CLI khởi động lại: nối tiếp từ last_seq khi Antory v2 còn chạy; không mở thì trả null', async () => {
   const INFO_V2 = { ...INFO, protocol: 2 };
   assert.equal(reattachLightcodeTurn({ sessionId: SID, lastSeq: 1 }, { peek: () => null }), null);
   assert.equal(reattachLightcodeTurn({ sessionId: SID, lastSeq: 1 }, { peek: () => ({ ...INFO, protocol: 1 }) }), null);
@@ -488,7 +488,7 @@ test('reattach sau khi CLI khởi động lại: nối tiếp từ last_seq khi 
   assert.equal(st2.status, 'interrupted');
 });
 
-test('verdict của LightCode: args mang tiêu chí đi, result mang verdict về (rút gọn, trạng thái lạ → partial)', async () => {
+test('verdict của Antory: args mang tiêu chí đi, result mang verdict về (rút gọn, trạng thái lạ → partial)', async () => {
   const { LIGHTCODE_ADAPTER, slimVerdict } = await import('../bin/lib/remote/lightcodeAgent.mjs');
   const argv = LIGHTCODE_ADAPTER.args({ mode: 'manual', acceptance: ['api_ok', 'ui_ok'], constraints: ['no new deps'] });
   const job = JSON.parse(argv[1]);
@@ -548,7 +548,7 @@ test('installLightcode: cài mới xong nhưng chưa đăng nhập tài khoản 
   const bytes = Buffer.from('fake installer bytes v2');
   const good = createHash('sha512').update(bytes).digest('base64');
   const fetchImpl = async (url) => {
-    if (url.endsWith('latest.yml')) return { ok: true, status: 200, text: async () => `version: 2.0.0\npath: LightCode-Setup-2.0.0.exe\nsha512: ${good}\n` };
+    if (url.endsWith('latest.yml')) return { ok: true, status: 200, text: async () => `version: 2.0.0\npath: Antory-Setup-2.0.0.exe\nsha512: ${good}\n` };
     if (url.endsWith('/connector/v1/info')) return { ok: true, status: 200, json: async () => ({ protocol: 2, min_client_protocol: 1, can_run: true, accounts: 0 }) };
     return { ok: true, status: 200, body: (async function* gen() { yield bytes; })() };
   };
@@ -567,7 +567,7 @@ test('installLightcode: cài mới xong nhưng chưa đăng nhập tài khoản 
   assert.equal(res.issue, 'no_account');
 });
 
-test('lightcodeWorklog & lightcodeDeployInfo: gọi cửa cục bộ khi LightCode chạy, và fallback đọc đĩa khi LightCode tắt', async () => {
+test('lightcodeWorklog & lightcodeDeployInfo: gọi cửa cục bộ khi Antory chạy, và fallback đọc đĩa khi Antory tắt', async () => {
   const repo = tmp('lc-ops-repo-');
   fs.mkdirSync(path.join(repo, '.lcagent', 'deploy'), { recursive: true });
   fs.writeFileSync(
@@ -669,7 +669,7 @@ test('cầu nối v2.3: truyền client_job_id/goal_id/depends_on/max_fix_rounds
   assert.equal(job.result.verdict.deliverables[0].ok, true);
 });
 
-test('cầu nối v2.3: phục hồi last_result từ GET /sessions/:id khi LightCode khởi động lại giữa chừng', async () => {
+test('cầu nối v2.3: phục hồi last_result từ GET /sessions/:id khi Antory khởi động lại giữa chừng', async () => {
   const INFO_V2 = { ...INFO, protocol: 2 };
   const fetchImpl = async (url) => {
     if (url.endsWith('/jobs')) return ndjsonResponse([{ seq: 0, type: 'init', session_id: SID, protocol: 2 }]);
@@ -822,7 +822,7 @@ test('lightcodeDeployHosts & lightcodeDeploySetup: xem host sẵn có và tạo 
   assert.equal(s2.thread_id, 'thr_setup');
 });
 
-test('lightcodeDeploy & lightcodeDeployReply: chuyển tiếp yêu cầu hỗ trợ (needs_input) từ LightCode lên AIVIN và gửi câu trả lời quay lại', async () => {
+test('lightcodeDeploy & lightcodeDeployReply: chuyển tiếp yêu cầu hỗ trợ (needs_input) từ Antory lên AIVIN và gửi câu trả lời quay lại', async () => {
   const repo = tmp('lc-dep-reply-');
   let replied = false;
   const fetchImpl = async (url, init = {}) => {
@@ -905,7 +905,7 @@ const withOrgJobs = async (value, fn) => {
 
 test('runAs: hợp lệ → vào tham số job (chỉ uid/gid/home); sai dạng → INVALID_ARGS', () => {
   const parsed = JSON.parse(LIGHTCODE_ADAPTER.args({ runAs: { ...MEMBER, name: 'u0123456789ab', extra: 1 } })[1]);
-  assert.deepEqual(parsed.runAs, MEMBER, 'không mang name / trường lạ sang LightCode');
+  assert.deepEqual(parsed.runAs, MEMBER, 'không mang name / trường lạ sang Antory');
   assert.equal(JSON.parse(LIGHTCODE_ADAPTER.args({})[1]).runAs, undefined, 'cờ tắt + không runAs → không có trường');
   const bads = [{ ...MEMBER, uid: 0 }, { ...MEMBER, gid: 0 }, { ...MEMBER, uid: '1001' }, { ...MEMBER, gid: 1.5 }, { ...MEMBER, home: 'home/x' },
     { ...MEMBER, home: '/home/../root' }, { ...MEMBER, home: '/home//x' }, { ...MEMBER, home: '/home/x/' }, { ...MEMBER, home: '/home/a b' }, { uid: 1, gid: 1 }, 'str', []];
@@ -913,7 +913,7 @@ test('runAs: hợp lệ → vào tham số job (chỉ uid/gid/home); sai dạng 
   assert.equal(LIGHTCODE_ADAPTER.memberAware, true);
 });
 
-test('runAs: tới LightCode dưới dạng run_as {uid,gid,home} trong thân yêu cầu loopback', async () => {
+test('runAs: tới Antory dưới dạng run_as {uid,gid,home} trong thân yêu cầu loopback', async () => {
   const bodies = [];
   const fetchImpl = async (url, init) => { bodies.push(JSON.parse(init.body)); return ndjsonResponse([{ type: 'result', ok: true, answer: 'x' }]); };
   const child = spawnLightcodeTurn(LIGHTCODE_ADAPTER.args({ runAs: MEMBER }), {}, { fetchImpl, ensure: async () => INFO });
@@ -939,13 +939,13 @@ test('cờ bật (Cloud Computer): thiếu runAs → args() từ chối, spawn()
   });
 });
 
-test('cờ tắt: LightCode không được quảng bá ở Cloud Computer — runner của thành viên bỏ qua; cờ bật + có connector headless thì mới có', async () => {
+test('cờ tắt: Antory không được quảng bá ở Cloud Computer — runner của thành viên bỏ qua; cờ bật + có connector headless thì mới có', async () => {
   const { createAgentRunner: mk } = await import('../bin/lib/remote/codingAgents.mjs');
   const f = connectorFile(INFO);
   const find = (a) => a.locate({ env: process.env, file: f, platform: 'linux' });
   await withOrgJobs(undefined, () => {
     const runner = mk({ adapters: [LIGHTCODE_ADAPTER], find, runAs: { name: 'an', ...MEMBER }, probeFlags: () => null });
-    assert.deepEqual(runner.installed().map((a) => a.id), [], 'tắt → org không thấy LightCode');
+    assert.deepEqual(runner.installed().map((a) => a.id), [], 'tắt → org không thấy Antory');
   });
   await withOrgJobs('1', () => {
     const runner = mk({ adapters: [LIGHTCODE_ADAPTER], find, runAs: { name: 'an', ...MEMBER }, probeFlags: () => null });

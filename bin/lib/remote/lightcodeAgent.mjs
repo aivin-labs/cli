@@ -10,7 +10,7 @@ import { DeviceToolError, resolveInRoots } from './sandbox.mjs';
 
 /**
  * LightCode làm agent thực thi cho hợp đồng lập trình (20/11/2026). Aivin = thầu sơ cấp: lập kế hoạch, phát hành hợp đồng, đo + nghiệm thu;
- * LightCode (ứng dụng desktop độc lập của GOMEE, https://lightcode.live) = bên thực thi trên máy: chạy song song nhiều agent (Claude, Codex,
+ * LightCode (ứng dụng desktop độc lập của GOMEE, https://antory.live) = bên thực thi trên máy: chạy song song nhiều agent (Claude, Codex,
  * Gemini, OpenCode, Antigravity), tự chuyển tài khoản dự phòng khi hết hạn mức, giữ ngữ cảnh khi đổi tài khoản.
  *
  * Nối qua CỬA CỤC BỘ của LightCode (server/src/aivin/connector.ts bên repo LightCode): `~/.lightcode/connector.json` { port, key, pid } —
@@ -40,8 +40,8 @@ export const LIGHTCODE_HEADLESS_CONNECTOR_FILE = '/var/lib/aivin-lc/.lightcode/c
  */
 export const LIGHTCODE_ORG_JOBS_ENV = 'AIVIN_LIGHTCODE_ORG_JOBS';
 export const lightcodeOrgJobsEnabled = (env = process.env) => String(env?.[LIGHTCODE_ORG_JOBS_ENV] ?? '').trim() === '1';
-export const LIGHTCODE_RELEASES_URL = 'https://lightcode.live/releases';
-export const LIGHTCODE_SITE = 'https://lightcode.live';
+export const LIGHTCODE_RELEASES_URL = 'https://antory.live/releases';
+export const LIGHTCODE_SITE = 'https://antory.live';
 const DOWNLOAD_DIR = path.join(REMOTE_CONFIG_DIR, 'downloads');
 /** Chờ LightCode mở xong cửa cục bộ sau khi bật ứng dụng. */
 const START_WAIT_MS = 90_000;
@@ -62,13 +62,21 @@ const SIG_CHECK_TIMEOUT_MS = 15_000;
 const invalid = (msg) => new DeviceToolError(DeviceErrorCode.INVALID_ARGS, msg);
 const notFound = (msg) => new DeviceToolError(DeviceErrorCode.NOT_FOUND, msg);
 
-/** Nơi bộ cài NSIS (một người dùng, mặc định của electron-builder) đặt LightCode, theo thứ tự hay gặp. */
+/**
+ * Thư mục bộ cài NSIS có thể đặt app, theo thứ tự ưu tiên: `lcagent-desktop` (tên gói), `Antory` (tên hiển thị),
+ * `LightCode` (bản cài trước khi đổi tên). Tên tệp chạy vẫn là LightCode.exe.
+ */
+const INSTALL_DIR_NAMES = ['lcagent-desktop', 'Antory', 'LightCode'];
+const EXE_NAME = 'LightCode.exe';
+
 export function lightcodeExeCandidates({ env = process.env, platform = process.platform } = {}) {
   if (platform !== 'win32') return [];
-  const out = [];
-  if (env.LOCALAPPDATA) out.push(path.join(env.LOCALAPPDATA, 'Programs', 'LightCode', 'LightCode.exe'));
-  for (const pf of [env.ProgramFiles, env['ProgramFiles(x86)']].filter(Boolean)) out.push(path.join(pf, 'LightCode', 'LightCode.exe'));
-  return out;
+  const roots = [
+    env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs'),
+    env.ProgramFiles,
+    env['ProgramFiles(x86)'],
+  ].filter(Boolean);
+  return roots.flatMap((root) => INSTALL_DIR_NAMES.map((dir) => path.join(root, dir, EXE_NAME)));
 }
 
 export function findLightcodeExe(opts = {}) {
@@ -171,7 +179,7 @@ export async function ensureLightcodeRunning({ wait = START_WAIT_MS, spawnImpl =
   const ready = readConnector(opts);
   if (ready) return ready;
   const exe = findLightcodeExe(opts);
-  if (!exe) throw notFound('LightCode is not installed on this computer — install it with lightcode.install (after the person agrees)');
+  if (!exe) throw notFound('Antory is not installed on this computer — install it with lightcode.install (after the person agrees)');
   const child = spawnImpl(exe, [], { detached: true, stdio: 'ignore', windowsHide: false });
   child.on?.('error', () => undefined);
   child.unref?.();
@@ -181,7 +189,7 @@ export async function ensureLightcodeRunning({ wait = START_WAIT_MS, spawnImpl =
     const info = readConnector(opts);
     if (info) return info;
   }
-  throw new DeviceToolError(DeviceErrorCode.NOT_FOUND, `LightCode did not open its local connector within ${Math.round(wait / 1000)} s — open LightCode once by hand and try again`);
+  throw new DeviceToolError(DeviceErrorCode.NOT_FOUND, `Antory did not open its local connector within ${Math.round(wait / 1000)} s — open Antory once by hand and try again`);
 }
 
 /** Mã job + tiêu đề hợp đồng từ đề bài của job có hợp đồng (đề bài trỏ tới `<jobs>/<job>/CONTRACT.md`). */
@@ -353,13 +361,13 @@ function createTurnShell({ fetchImpl, peek, sleep, initialSessionId = null, init
   const followUntilDone = async ({ detach, immediate = false }) => {
     let attempts = 0;
     while (!state.finished && !abort.signal.aborted) {
-      if (!detach) { failLine('The connection to LightCode closed before the job finished', 'connection_lost'); close(1); return; }
-      if (!state.sessionId) { failLine('The connection to LightCode closed before the job started', 'connection_lost'); close(1); return; }
-      if (++attempts > RECONNECT_MAX) { failLine('Lost the connection to LightCode and could not get it back', 'connection_lost'); close(1); return; }
+      if (!detach) { failLine('The connection to Antory closed before the job finished', 'connection_lost'); close(1); return; }
+      if (!state.sessionId) { failLine('The connection to Antory closed before the job started', 'connection_lost'); close(1); return; }
+      if (++attempts > RECONNECT_MAX) { failLine('Lost the connection to Antory and could not get it back', 'connection_lost'); close(1); return; }
       if (!immediate || attempts > 1) await sleep(Math.min(RECONNECT_CAP_MS, RECONNECT_BASE_MS * attempts));
       if (abort.signal.aborted) return;
       const now = peek();
-      if (!now) continue; // LightCode đang tắt / bật lại — thử tiếp
+      if (!now) continue; // Antory đang tắt / bật lại — thử tiếp
       state.target = now;
       try {
         const again = await fetchImpl(`http://127.0.0.1:${now.port}/connector/v1/sessions/${state.sessionId}/events?from=${Math.max(0, state.lastSeq + 1)}`, {
@@ -375,7 +383,7 @@ function createTurnShell({ fetchImpl, peek, sleep, initialSessionId = null, init
             child.stdout.write(`${JSON.stringify({
               type: 'result',
               ok: lr.status === 'done',
-              answer: String(lr.summary || 'Recovered final result after LightCode restarted').slice(0, 12_000),
+              answer: String(lr.summary || 'Recovered final result after Antory restarted').slice(0, 12_000),
               ...(lr.stop_reason ? { stop_reason: lr.stop_reason } : {}),
               ...(Array.isArray(lr.questions) && lr.questions.length ? { questions: lr.questions.map((q) => (typeof q === 'string' ? { question: q } : q)) } : {}),
               ...(lr.risk ? { risk: { level: lr.risk, auto_merge_ok: lr.auto_merge_ok === true, reasons: [] } } : {}),
@@ -387,7 +395,7 @@ function createTurnShell({ fetchImpl, peek, sleep, initialSessionId = null, init
             state.finished = true;
             break;
           }
-          failLine('LightCode lost this job (it was restarted) — the work in the folder is kept', 'turn_lost');
+          failLine('Antory lost this job (it was restarted) — the work in the folder is kept', 'turn_lost');
           close(1);
           return;
         }
@@ -429,7 +437,7 @@ export function spawnLightcodeTurn(argv, opts = {}, deps = {}) {
         state.target = info;
         if (abort.signal.aborted) return;
         if (Number(info.min_client_protocol) > CLIENT_PROTOCOL) {
-          failLine(`LightCode on this computer requires bridge protocol ${info.min_client_protocol}, but Aivin CLI speaks protocol ${CLIENT_PROTOCOL} — update Aivin CLI`, 'protocol_mismatch');
+          failLine(`Antory on this computer requires bridge protocol ${info.min_client_protocol}, but Aivin CLI speaks protocol ${CLIENT_PROTOCOL} — update Aivin CLI`, 'protocol_mismatch');
           close(1);
           return;
         }
@@ -465,7 +473,7 @@ export function spawnLightcodeTurn(argv, opts = {}, deps = {}) {
           signal: abort.signal,
         });
         if (!res.ok) {
-          let err = `LightCode answered ${res.status}`;
+          let err = `Antory answered ${res.status}`;
           let code = 'error';
           try { const b = await res.json(); err = b.error || err; code = b.code || code; } catch { /* không phải JSON */ }
           failLine(err, code);
@@ -512,7 +520,7 @@ export const accountTag = (account) => `acc_${createHash('sha256').update(String
 
 export const LIGHTCODE_ADAPTER = Object.freeze({
   id: 'lightcode',
-  label: 'LightCode',
+  label: 'Antory',
   /** Daemon dựng worktree (`.aivin-worktrees/<job>`); LightCode chạy phiên trong thư mục đó và nhận nó là một phần của dự án. */
   selfWorktree: false,
   /** session_id do LightCode cấp (UUID) — vòng sửa nói tiếp đúng phiên, trên tài khoản nào còn hạn mức. */
@@ -555,7 +563,7 @@ export const LIGHTCODE_ADAPTER = Object.freeze({
     const why = orchestrate === true ? normalizeRationale(rationale) : undefined;
     // Cloud Computer (cờ bật): thiếu runAs → từ chối, không chạy dưới daemon. Ngoài chế độ đó runAs (nếu có) vẫn được chuyển đi.
     if (lightcodeOrgJobsEnabled() && (runAs === undefined || runAs === null)) {
-      throw new DeviceToolError(DeviceErrorCode.INVALID_ARGS, "LightCode on an organisation computer needs the member's account (runAs) — refusing to run under the daemon account");
+      throw new DeviceToolError(DeviceErrorCode.INVALID_ARGS, "Antory on an organisation computer needs the member's account (runAs) — refusing to run under the daemon account");
     }
     const member = runAs === undefined || runAs === null ? undefined : normalizeRunAs(runAs);
     const deps = Array.isArray(dependsOn) ? dependsOn.map((d) => String(d ?? '').trim()).filter(Boolean).slice(0, 20) : [];
@@ -590,7 +598,7 @@ export const LIGHTCODE_ADAPTER = Object.freeze({
         ensure: () => {
           const c = readHeadlessConnector();
           if (c) return Promise.resolve(c);
-          return Promise.reject(new DeviceToolError(DeviceErrorCode.NOT_FOUND, 'LightCode headless daemon is not running in this container'));
+          return Promise.reject(new DeviceToolError(DeviceErrorCode.NOT_FOUND, 'Antory headless daemon is not running in this container'));
         },
       });
     }
@@ -622,7 +630,7 @@ export const LIGHTCODE_ADAPTER = Object.freeze({
     }
     if (msg.type === 'intervention') {
       job.intervened = true;
-      return `👤 A person took part in LightCode: ${String(msg.text || '').slice(0, 160)}`;
+      return `👤 A person took part in Antory: ${String(msg.text || '').slice(0, 160)}`;
     }
     if (msg.type === 'result') {
       job.result = {
@@ -684,7 +692,7 @@ async function downloadVerified(url, dest, sha512, { fetchImpl = globalThis.fetc
   try {
     for await (const chunk of res.body) {
       got += chunk.length;
-      if (got > MAX_INSTALLER_BYTES) throw invalid('The LightCode installer is larger than expected — stopped');
+      if (got > MAX_INSTALLER_BYTES) throw invalid('The Antory installer is larger than expected — stopped');
       hash.update(chunk);
       if (!out.write(chunk)) await new Promise((r) => out.once('drain', r));
       if (onProgress && got - shown > 10 * 1024 * 1024) { shown = got; onProgress(got); }
@@ -697,7 +705,7 @@ async function downloadVerified(url, dest, sha512, { fetchImpl = globalThis.fetc
   }
   if (hash.digest('base64') !== sha512) {
     try { fs.rmSync(tmp, { force: true }); } catch { /* bỏ qua */ }
-    throw invalid('The downloaded LightCode installer does not match its published checksum — not installed');
+    throw invalid('The downloaded Antory installer does not match its published checksum — not installed');
   }
   fs.renameSync(tmp, dest);
   return got;
@@ -715,7 +723,7 @@ export function verifyInstallerSignature(filePath, { execFileImpl = execFile, re
       encoding: 'utf8', timeout: SIG_CHECK_TIMEOUT_MS, windowsHide: true, env: { ...process.env, AIVIN_SIG_FILE: filePath },
     }, (err, stdout) => {
       if (err) {
-        if (requireSignature || expectedPublisher) return reject(invalid(`Could not verify the LightCode installer signature: ${err.message}`));
+        if (requireSignature || expectedPublisher) return reject(invalid(`Could not verify the Antory installer signature: ${err.message}`));
         return resolve({ status: 'CheckUnavailable' });
       }
       let sig;
@@ -725,45 +733,45 @@ export function verifyInstallerSignature(filePath, { execFileImpl = execFile, re
       const thumbprint = String(sig?.thumbprint || '');
       if (status === 'Valid') {
         if (expectedPublisher && !subject.toLowerCase().includes(String(expectedPublisher).toLowerCase())) {
-          return reject(invalid(`The LightCode installer signature belongs to "${subject || 'unknown'}", not "${expectedPublisher}" — not installed`));
+          return reject(invalid(`The Antory installer signature belongs to "${subject || 'unknown'}", not "${expectedPublisher}" — not installed`));
         }
         return resolve({ status, ...(subject ? { subject } : {}), ...(thumbprint ? { thumbprint } : {}) });
       }
       if (status === 'NotSigned') {
         if (requireSignature || expectedPublisher) {
-          return reject(invalid('The downloaded LightCode installer is not digitally signed — not installed'));
+          return reject(invalid('The downloaded Antory installer is not digitally signed — not installed'));
         }
         return resolve({ status });
       }
-      return reject(invalid(`The LightCode installer has an invalid signature (${status}) — not installed`));
+      return reject(invalid(`The Antory installer has an invalid signature (${status}) — not installed`));
     });
   });
 }
 
 /**
- * Cài LightCode bằng bộ cài chính thức (NSIS, một người dùng, chạy im lặng `/S`) từ lightcode.live, kiểm SHA-512 theo `latest.yml` + chữ ký
+ * Cài LightCode bằng bộ cài chính thức (NSIS, một người dùng, chạy im lặng `/S`) từ antory.live, kiểm SHA-512 theo `latest.yml` + chữ ký
  * Authenticode trên Windows, rồi bật ứng dụng và chờ cửa cục bộ. Đã cài → chỉ bật. Chỉ Windows (LightCode chưa có bản macOS / Linux).
  */
 export async function installLightcode(args = {}, ctx = {}, deps = {}) {
   const platform = deps.platform || process.platform;
-  if (platform !== 'win32') throw invalid('LightCode is only available for Windows for now');
+  if (platform !== 'win32') throw invalid('Antory is only available for Windows for now');
   const say = (t) => { try { ctx.onOutput?.(`${t}\n`); } catch { /* chỉ là tiến trình */ } };
   const before = lightcodeLocalStatus(deps);
   if (before.installed && !args.reinstall) {
-    say('LightCode is already installed — starting it.');
+    say('Antory is already installed — starting it.');
     const info = await (deps.ensure || ensureLightcodeRunning)(deps);
     const issue = await lightcodeReadiness({ ...deps, connector: info }).catch(() => null);
     return { installed: true, already: true, running: true, version: info.app_version, protocol: info.protocol ?? 1, agent: LIGHTCODE_ADAPTER.id, ...(issue ? { issue } : {}) };
   }
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   const base = (process.env.AIVIN_LIGHTCODE_RELEASES || LIGHTCODE_RELEASES_URL).replace(/\/+$/, '');
-  say(`Checking the latest LightCode release (${base}/latest.yml)…`);
+  say(`Checking the latest Antory release (${base}/latest.yml)…`);
   const ymlRes = await fetchImpl(`${base}/latest.yml`, { signal: ctx.signal });
   if (!ymlRes.ok) throw notFound(`Cannot read ${base}/latest.yml (${ymlRes.status})`);
   const latest = parseLatestYml(await ymlRes.text());
-  if (!latest) throw invalid('latest.yml of LightCode is not in the expected format');
+  if (!latest) throw invalid('latest.yml of Antory is not in the expected format');
   const dest = path.join(deps.downloadDir || DOWNLOAD_DIR, latest.file);
-  say(`Downloading LightCode ${latest.version}${latest.size ? ` (${Math.round(latest.size / 1024 / 1024)} MB)` : ''}…`);
+  say(`Downloading Antory ${latest.version}${latest.size ? ` (${Math.round(latest.size / 1024 / 1024)} MB)` : ''}…`);
   await downloadVerified(`${base}/${encodeURIComponent(latest.file)}`, dest, latest.sha512, {
     fetchImpl, signal: ctx.signal, onProgress: (n) => say(`  ${Math.round(n / 1024 / 1024)} MB`),
   });
@@ -781,13 +789,13 @@ export async function installLightcode(args = {}, ctx = {}, deps = {}) {
   const spawnImpl = deps.spawnImpl || spawn;
   const code = await new Promise((resolve, reject) => {
     const child = spawnImpl(dest, ['/S'], { windowsHide: true, stdio: 'ignore' });
-    const t = setTimeout(() => { try { child.kill(); } catch { /* đã thoát */ } reject(invalid('The LightCode installer did not finish within 10 minutes')); }, INSTALL_TIMEOUT_MS);
+    const t = setTimeout(() => { try { child.kill(); } catch { /* đã thoát */ } reject(invalid('The Antory installer did not finish within 10 minutes')); }, INSTALL_TIMEOUT_MS);
     child.on('error', (e) => { clearTimeout(t); reject(e); });
     child.on('close', (c) => { clearTimeout(t); resolve(c); });
   });
-  if (code !== 0) throw invalid(`The LightCode installer exited with code ${code}`);
+  if (code !== 0) throw invalid(`The Antory installer exited with code ${code}`);
   try { fs.rmSync(dest, { force: true }); } catch { /* để lại cũng được */ }
-  say('Installed — starting LightCode…');
+  say('Installed — starting Antory…');
   const info = await (deps.ensure || ensureLightcodeRunning)(deps);
   // Cài mới = chưa đăng nhập tài khoản AI nào: báo để BE không giao việc cho nó trước khi người dùng đăng nhập.
   const issue = await lightcodeReadiness({ ...deps, connector: info }).catch(() => null);
@@ -795,7 +803,7 @@ export async function installLightcode(args = {}, ctx = {}, deps = {}) {
     ...(issue ? { issue } : {}),
     installed: true, running: true, version: info.app_version || latest.version, protocol: info.protocol ?? 1, agent: LIGHTCODE_ADAPTER.id,
     ...(signature ? { signature } : {}),
-    note: 'LightCode starts with a free trial. The person signs in to their AI accounts (Claude, Codex, Gemini…) once inside LightCode; Aivin then gives coding jobs to agent "lightcode".',
+    note: 'Antory starts with a free trial. The person signs in to their AI accounts (Claude, Codex, Gemini…) once inside Antory; Aivin then gives coding jobs to agent "lightcode".',
   };
 }
 
@@ -942,7 +950,7 @@ export async function lightcodeWorklog(args = {}, deps = {}) {
   const info = deps.connector || readConnector(deps);
   if (!info) {
     if (cwd) return { running: false, fallback: 'disk', cwd, entries: readWorklogFromDisk(cwd, { since, limit, source }), active_sessions: [] };
-    return { running: false, entries: [], active_sessions: [], note: 'LightCode is not running — pass cwd of a project folder to read .lcagent/worklog.jsonl directly, or open LightCode.' };
+    return { running: false, entries: [], active_sessions: [], note: 'Antory is not running — pass cwd of a project folder to read .lcagent/worklog.jsonl directly, or open Antory.' };
   }
   const q = new URLSearchParams();
   if (cwd) q.set('cwd', cwd);
@@ -955,7 +963,7 @@ export async function lightcodeWorklog(args = {}, deps = {}) {
     headers: { Authorization: `Bearer ${info.key}` },
   });
   if (!res.ok) {
-    let err = `LightCode answered ${res.status}`;
+    let err = `Antory answered ${res.status}`;
     try { const b = await res.json(); err = b.error || err; } catch { /* bỏ qua */ }
     if (res.status === 404 && cwd) return { running: true, fallback: 'disk', cwd, entries: readWorklogFromDisk(cwd, { since, limit, source }), active_sessions: [] };
     throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, err);
@@ -970,12 +978,12 @@ export async function lightcodeDeployInfo(args = {}, deps = {}) {
   const info = deps.connector || readConnector(deps);
   const threadId = args.thread_id ? String(args.thread_id).trim() : '';
   if (threadId) {
-    if (!info) throw notFound('LightCode is not running — cannot read deploy session status');
+    if (!info) throw notFound('Antory is not running — cannot read deploy session status');
     const res = await fetchImpl(`http://127.0.0.1:${info.port}/connector/v1/deploy/runs/${encodeURIComponent(threadId)}`, {
       headers: { Authorization: `Bearer ${info.key}` },
     });
     if (!res.ok) {
-      let err = `LightCode answered ${res.status}`;
+      let err = `Antory answered ${res.status}`;
       try { const b = await res.json(); err = b.error || err; } catch { /* bỏ qua */ }
       throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, err);
     }
@@ -986,7 +994,7 @@ export async function lightcodeDeployInfo(args = {}, deps = {}) {
   if (!cwd && !projectId) throw invalid('Give cwd (project folder) or project_id (or thread_id to check a running deploy)');
   if (!info) {
     if (cwd) return { running: false, fallback: 'disk', cwd, ...readDeployInfoFromDisk(cwd) };
-    throw notFound('LightCode is not running — pass cwd of the project folder or open LightCode');
+    throw notFound('Antory is not running — pass cwd of the project folder or open Antory');
   }
   const q = new URLSearchParams();
   if (cwd) q.set('cwd', cwd);
@@ -995,7 +1003,7 @@ export async function lightcodeDeployInfo(args = {}, deps = {}) {
     headers: { Authorization: `Bearer ${info.key}` },
   });
   if (!res.ok) {
-    let err = `LightCode answered ${res.status}`;
+    let err = `Antory answered ${res.status}`;
     try { const b = await res.json(); err = b.error || err; } catch { /* bỏ qua */ }
     if (res.status === 404 && cwd) return { running: true, fallback: 'disk', cwd, ...readDeployInfoFromDisk(cwd) };
     throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, err);
@@ -1006,7 +1014,7 @@ export async function lightcodeDeployInfo(args = {}, deps = {}) {
 /** Đọc danh sách SSH host đã lưu trên LightCode, alias trong ~/.ssh/config và các nền tảng deploy được hỗ trợ (không bao giờ trả bí mật). */
 export async function lightcodeDeployHosts(deps = {}) {
   const info = deps.connector || readConnector(deps);
-  if (!info) return { running: false, hosts: [], ssh_config: [], adapters: [], note: 'LightCode is not running — open LightCode to list saved deploy hosts.' };
+  if (!info) return { running: false, hosts: [], ssh_config: [], adapters: [], note: 'Antory is not running — open Antory to list saved deploy hosts.' };
   const body = await connectorJson(info, '/connector/v1/deploy/hosts', {}, deps);
   return { running: true, ...body };
 }
@@ -1088,7 +1096,7 @@ export async function lightcodeDeploy(args = {}, ctx = {}, deps = {}) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const avail = Array.isArray(body?.available_envs) ? ` (available: ${body.available_envs.map((e) => `${e.id} [${e.name}]`).join(', ')})` : '';
-    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, `${body?.error || `LightCode answered ${res.status}`}${avail}`);
+    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, `${body?.error || `Antory answered ${res.status}`}${avail}`);
   }
   const runs = Array.isArray(body?.runs) ? body.runs : [];
   const waitMs = Math.min(DEPLOY_WAIT_MAX_MS, Math.max(0, Number(args.wait_ms ?? DEPLOY_WAIT_DEFAULT_MS)));
@@ -1123,7 +1131,7 @@ export async function lightcodeDeploy(args = {}, ctx = {}, deps = {}) {
     runs: statuses,
     ...(needsSupport ? {
       needs_user_support: true,
-      hint: 'LightCode deploy needs user support — forward support_request to the user, then call lightcode.deploy_reply with thread_id and their reply to continue.',
+      hint: 'Antory deploy needs user support — forward support_request to the user, then call lightcode.deploy_reply with thread_id and their reply to continue.',
     } : stillRunning ? {
       hint: 'Deploy is still running — call lightcode.deploy_info with thread_id to check its progress or any user support request.',
     } : {}),
@@ -1168,7 +1176,7 @@ export async function lightcodeDeployReply(args = {}, ctx = {}, deps = {}) {
     ...latest,
     ...(needsSupport ? {
       needs_user_support: true,
-      hint: 'LightCode still needs user support — forward support_request to the user and call lightcode.deploy_reply again.',
+      hint: 'Antory still needs user support — forward support_request to the user and call lightcode.deploy_reply again.',
     } : latest.running ? {
       hint: 'Deploy/setup session is still running — call lightcode.deploy_info with thread_id to check its progress.',
     } : {}),
@@ -1200,7 +1208,7 @@ async function connectorJson(info, urlPath, init = {}, deps = {}) {
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const code = res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS;
-    throw new DeviceToolError(code, body?.error || `LightCode answered ${res.status}`);
+    throw new DeviceToolError(code, body?.error || `Antory answered ${res.status}`);
   }
   return body;
 }
@@ -1209,7 +1217,7 @@ async function connectorJson(info, urlPath, init = {}, deps = {}) {
 export async function lightcodeAttention(args = {}, deps = {}) {
   const cwd = resolveOptionalCwd(args.cwd, deps.roots);
   const info = deps.connector || readConnector(deps);
-  if (!info) return { running: false, items: [], note: 'LightCode is not running — open LightCode to inspect attention items.' };
+  if (!info) return { running: false, items: [], note: 'Antory is not running — open Antory to inspect attention items.' };
   const q = new URLSearchParams();
   if (cwd) q.set('cwd', cwd);
   const qs = q.toString();
@@ -1252,7 +1260,7 @@ export async function lightcodeMetrics(args = {}, deps = {}) {
   const cwd = resolveOptionalCwd(args.cwd, deps.roots);
   const since = args.since ? String(args.since).trim() : undefined;
   const info = deps.connector || readConnector(deps);
-  if (!info) return { running: false, note: 'LightCode is not running — open LightCode to read metrics.' };
+  if (!info) return { running: false, note: 'Antory is not running — open Antory to read metrics.' };
   const q = new URLSearchParams();
   if (cwd) q.set('cwd', cwd);
   if (since) q.set('since', since);
@@ -1264,7 +1272,7 @@ export async function lightcodeMetrics(args = {}, deps = {}) {
 /** Đọc dòng sự kiện bền vững (`job.finished`, `job.attention`) từ LightCode và tùy chọn xác nhận đã đọc (`ack_seq` / `auto_ack`). */
 export async function lightcodeEvents(args = {}, deps = {}) {
   const info = deps.connector || readConnector(deps);
-  if (!info) return { running: false, events: [], note: 'LightCode is not running.' };
+  if (!info) return { running: false, events: [], note: 'Antory is not running.' };
   const fetchImpl = deps.fetchImpl || globalThis.fetch;
   if (args.ack_seq !== undefined && args.ack_seq !== null) {
     const seq = Number(args.ack_seq);
@@ -1286,7 +1294,7 @@ export async function lightcodeEvents(args = {}, deps = {}) {
   });
   if (!res.ok) {
     const b = await res.json().catch(() => ({}));
-    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, b?.error || `LightCode answered ${res.status}`);
+    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, b?.error || `Antory answered ${res.status}`);
   }
   const text = await res.text();
   const events = [];
@@ -1324,7 +1332,7 @@ export async function lightcodeEvents(args = {}, deps = {}) {
 /** Xem hoặc đặt URL webhook cục bộ (chỉ localhost / 127.0.0.1) để LightCode đẩy sự kiện trực tiếp. */
 export async function lightcodeWebhook(args = {}, deps = {}) {
   const info = deps.connector || readConnector(deps);
-  if (!info) throw notFound('LightCode is not running');
+  if (!info) throw notFound('Antory is not running');
   if (args.url === undefined) {
     const body = await connectorJson(info, '/connector/v1/webhook', {}, deps);
     return { running: true, ...body };
@@ -1436,7 +1444,7 @@ export async function lightcodeAnswer(args = {}, ctx = {}, deps = {}) {
   });
   if (!res.ok) {
     const b = await res.json().catch(() => ({}));
-    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, b?.error || `LightCode answered ${res.status}`);
+    throw new DeviceToolError(res.status === 404 ? DeviceErrorCode.NOT_FOUND : DeviceErrorCode.INVALID_ARGS, b?.error || `Antory answered ${res.status}`);
   }
   const job = { texts: [], tools: [] };
   const decoder = new TextDecoder();
@@ -1473,7 +1481,7 @@ export async function lightcodeAnswer(args = {}, ctx = {}, deps = {}) {
 export async function lightcodePreview(args = {}, ctx = {}, deps = {}) {
   const action = String(args.action || 'list').trim().toLowerCase();
   const info = deps.connector || (action === 'list' ? readConnector(deps) : await (deps.ensure || ensureLightcodeRunning)(deps));
-  if (!info) return { running: false, previews: [], note: 'LightCode is not running.' };
+  if (!info) return { running: false, previews: [], note: 'Antory is not running.' };
   if (action === 'list') {
     const q = new URLSearchParams();
     if (args.session_id) q.set('session_id', String(args.session_id).trim());
@@ -1577,38 +1585,38 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
   return [
     // `read_only`: gọi lại chỉ xoay token, và kết quả (có token) không được nhớ xuống đĩa để chống làm trùng.
     { name: 'lightcode.remote_grant', group: ToolGroup.PROC, read_only: true, internal: true, handler: () => lightcodeRemoteGrant(),
-      description: 'BE-only: address and device token so the owner can open this LightCode inside AIVIN (allowed by "Sync with AIVIN").', input_schema: schema({}) },
+      description: 'BE-only: address and device token so the owner can open this Antory inside AIVIN (allowed by "Sync with AIVIN").', input_schema: schema({}) },
     { name: 'lightcode.status', group: ToolGroup.PROC, read_only: true, handler: () => lightcodeStatus(),
-      description: 'Is LightCode on this computer (installed / running / version, signed-in AI accounts, can it run jobs)? LightCode is the local execution app Aivin hands coding contracts to (agent "lightcode" of agent.run).',
+      description: 'Is Antory on this computer (installed / running / version, signed-in AI accounts, can it run jobs)? Antory is the local execution app Aivin hands coding contracts to (agent "lightcode" of agent.run).',
       input_schema: schema({}) },
     { name: 'lightcode.install', group: ToolGroup.PROC, handler: install,
-      description: 'Install LightCode (https://lightcode.live, Windows) from its official installer (SHA-512 checked) and start it. LightCode executes coding work on this computer: several AI agents in parallel (Claude, Codex, Gemini, OpenCode, Antigravity), automatic switch to a backup account when one runs out of quota, context kept across accounts — while Aivin keeps the plan, the contracts and the quality check. ONLY after the person agreed: first explain in one or two sentences what LightCode is and why (faster, no stalls when an account runs out, they can watch every job in LightCode; free trial, lifetime licence USD 2.99) and ask. Already installed → just starts it.',
-      input_schema: schema({ reinstall: { type: 'boolean', description: 'download and run the installer even when LightCode is already installed (update / repair)' } }) },
+      description: 'Install Antory (https://antory.live, Windows) from its official installer (SHA-512 checked) and start it. Antory executes coding work on this computer: several AI agents in parallel (Claude, Codex, Gemini, OpenCode, Antigravity), automatic switch to a backup account when one runs out of quota, context kept across accounts — while Aivin keeps the plan, the contracts and the quality check. ONLY after the person agreed: first explain in one or two sentences what Antory is and why (faster, no stalls when an account runs out, they can watch every job in Antory; free trial, lifetime licence USD 2.99) and ask. Already installed → just starts it.',
+      input_schema: schema({ reinstall: { type: 'boolean', description: 'download and run the installer even when Antory is already installed (update / repair)' } }) },
     { name: 'lightcode.worklog', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeWorklog(a, { roots }),
-      description: 'Read reports of what coding agents in LightCode have done (.lcagent/worklog.jsonl: request, final report, touched files, source user|aivin) plus currently running sessions. Omit cwd to see recent work across all local LightCode projects.',
+      description: 'Read reports of what coding agents in Antory have done (.lcagent/worklog.jsonl: request, final report, touched files, source user|aivin) plus currently running sessions. Omit cwd to see recent work across all local Antory projects.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path (optional; omit to aggregate across all local projects)' },
-        project_id: { type: 'string', description: 'LightCode project id (optional)' },
+        project_id: { type: 'string', description: 'Antory project id (optional)' },
         since: { type: 'string', description: 'ISO timestamp — only entries at or after this time (optional)' },
         limit: { type: 'number', description: 'max entries to return (default 20, max 100)' },
-        source: { type: 'string', enum: ['user', 'aivin'], description: 'filter by who started the work: user (direct in LightCode) or aivin' },
+        source: { type: 'string', enum: ['user', 'aivin'], description: 'filter by who started the work: user (direct in Antory) or aivin' },
       }) },
     { name: 'lightcode.deploy_hosts', group: ToolGroup.PROC, read_only: true, handler: () => lightcodeDeployHosts(),
-      description: 'List deploy destinations already available on this machine: SSH hosts configured in LightCode (id, name, host, user — never passwords/keys), ~/.ssh/config aliases, and supported deploy adapters (vps-ssh, vercel, netlify, cloudflare, ftp, docker…). Check this before setting up deploy for a new project.',
+      description: 'List deploy destinations already available on this machine: SSH hosts configured in Antory (id, name, host, user — never passwords/keys), ~/.ssh/config aliases, and supported deploy adapters (vps-ssh, vercel, netlify, cloudflare, ftp, docker…). Check this before setting up deploy for a new project.',
       input_schema: schema({}) },
     { name: 'lightcode.deploy_info', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeDeployInfo(a, { roots }),
-      description: 'Read a project deploy workflow configured in LightCode (environments/stages, targets, approval owners, whether a recipe or direct script exists, recent deploy runs and pending approval requests), OR check the progress/result of a running deploy session by thread_id. If configured is false, call lightcode.deploy_hosts and lightcode.deploy_setup first.',
+      description: 'Read a project deploy workflow configured in Antory (environments/stages, targets, approval owners, whether a recipe or direct script exists, recent deploy runs and pending approval requests), OR check the progress/result of a running deploy session by thread_id. If configured is false, call lightcode.deploy_hosts and lightcode.deploy_setup first.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path' },
-        project_id: { type: 'string', description: 'LightCode project id (alternative to cwd)' },
+        project_id: { type: 'string', description: 'Antory project id (alternative to cwd)' },
         thread_id: { type: 'string', description: 'check status and final report of a specific deploy session' },
       }) },
     { name: 'lightcode.deploy_setup', group: ToolGroup.PROC, handler: (a, c) => lightcodeDeploySetup(a, c, { roots }),
-      description: 'Create or update a project deploy workflow (.lcagent/workflow.json) in LightCode — works for newly created projects too (auto-registers cwd) and triggers script/recipe preparation WITHOUT running a real deploy. Never pass raw passwords or private keys; reference a saved host_id from lightcode.deploy_hosts or SSH key config. After setup, ask the person to confirm and call lightcode.deploy.',
+      description: 'Create or update a project deploy workflow (.lcagent/workflow.json) in Antory — works for newly created projects too (auto-registers cwd) and triggers script/recipe preparation WITHOUT running a real deploy. Never pass raw passwords or private keys; reference a saved host_id from lightcode.deploy_hosts or SSH key config. After setup, ask the person to confirm and call lightcode.deploy.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path' },
-        project_id: { type: 'string', description: 'LightCode project id (alternative to cwd)' },
-        auto: { type: 'boolean', description: 'true = let LightCode AI scan the repo and author workflow.json automatically' },
+        project_id: { type: 'string', description: 'Antory project id (alternative to cwd)' },
+        auto: { type: 'boolean', description: 'true = let Antory AI scan the repo and author workflow.json automatically' },
         merge: { type: 'boolean', description: 'keep existing environments not listed here (default true)' },
         parts: { type: 'array', items: { type: 'object' }, description: 'optional project parts [{ id, name }]' },
         environments: { type: 'array', items: { type: 'object' }, description: 'full list of stages [{ id?, name, tier, targets: [{ part?, where, host_id?, host?, adapter? }], url?, owner?, notes?, approval? }]' },
@@ -1623,13 +1631,13 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         owner: { type: 'string', description: 'shortcut for 1 stage: person/email to notify' },
         notes: { type: 'string', description: 'shortcut for 1 stage: deploy instructions (build dir, target path, restart command — no secrets)' },
         approval: { type: 'boolean', description: 'shortcut for 1 stage: require confirmation before deploy (default true for live)' },
-        lang: { type: 'string', description: 'optional language tag for LightCode preparation prompts (e.g. vi)' },
+        lang: { type: 'string', description: 'optional language tag for Antory preparation prompts (e.g. vi)' },
       }) },
     { name: 'lightcode.deploy', group: ToolGroup.PROC, handler: (a, c) => lightcodeDeploy(a, c, { roots }),
-      description: 'Run a configured deploy environment in LightCode (runs the direct script with zero tokens when available, otherwise LightCode AI deploy session). ALWAYS inspect lightcode.deploy_info first (and use lightcode.deploy_setup if not configured yet), and only run after the person confirms. If it returns needs_user_support / status "needs_input", forward support_request to the user and pass their reply back with lightcode.deploy_reply.',
+      description: 'Run a configured deploy environment in Antory (runs the direct script with zero tokens when available, otherwise Antory AI deploy session). ALWAYS inspect lightcode.deploy_info first (and use lightcode.deploy_setup if not configured yet), and only run after the person confirms. If it returns needs_user_support / status "needs_input", forward support_request to the user and pass their reply back with lightcode.deploy_reply.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path' },
-        project_id: { type: 'string', description: 'LightCode project id (alternative to cwd)' },
+        project_id: { type: 'string', description: 'Antory project id (alternative to cwd)' },
         env: { type: 'string', description: 'environment id or name from lightcode.deploy_info (e.g. staging, production)' },
         envs: { type: 'array', items: { type: 'string' }, description: 'multiple environment ids/names to deploy together' },
         parts: { type: 'array', items: { type: 'string' }, description: 'optional subset of project part ids to deploy' },
@@ -1637,7 +1645,7 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         wait_ms: { type: 'number', description: 'wait up to this long in ms for initial completion (default 5000, max 60000)' },
       }) },
     { name: 'lightcode.deploy_reply', group: ToolGroup.PROC, handler: (a, c) => lightcodeDeployReply(a, c),
-      description: 'Forward the user reply or approval back into a paused LightCode deploy / deploy-setup session (when lightcode.deploy, lightcode.deploy_setup, or lightcode.deploy_info returned status "needs_input" with support_request) so LightCode continues setting up or deploying.',
+      description: 'Forward the user reply or approval back into a paused Antory deploy / deploy-setup session (when lightcode.deploy, lightcode.deploy_setup, or lightcode.deploy_info returned status "needs_input" with support_request) so Antory continues setting up or deploying.',
       input_schema: schema({
         thread_id: { type: 'string', description: 'deploy or deploy-setup thread_id from lightcode.deploy / deploy_setup / deploy_info' },
         message: { type: 'string', description: 'the user answer or confirmation (e.g. target path, domain, "logged in, continue")' },
@@ -1647,17 +1655,17 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         wait_ms: { type: 'number', description: 'wait up to this long in ms for progress/completion after replying (default 5000, max 60000)' },
       }, ['thread_id']) },
     { name: 'lightcode.attention', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeAttention(a, { roots }),
-      description: 'List everything waiting for a person in LightCode: open clarification questions, blocked/partial jobs, high-risk results, and pending merge requests. Pass cwd to scope to one project.',
+      description: 'List everything waiting for a person in Antory: open clarification questions, blocked/partial jobs, high-risk results, and pending merge requests. Pass cwd to scope to one project.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path (optional)' },
       }) },
     { name: 'lightcode.strategy', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeStrategy(a, { roots }),
-      description: 'Read a project strategy map in LightCode (.lcagent/strategy.json: goals with measured spend/budget, non-goals, principles) plus lessons learned and proposed rules from repeated failures.',
+      description: 'Read a project strategy map in Antory (.lcagent/strategy.json: goals with measured spend/budget, non-goals, principles) plus lessons learned and proposed rules from repeated failures.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path' },
       }, ['cwd']) },
     { name: 'lightcode.set_strategy', group: ToolGroup.PROC, handler: (a) => lightcodeSetStrategy(a, { roots }),
-      description: 'Update a project strategy map in LightCode (.lcagent/strategy.json: goals with budgets, non-goals, principles). Existing measured spent_usd per goal is preserved by LightCode.',
+      description: 'Update a project strategy map in Antory (.lcagent/strategy.json: goals with budgets, non-goals, principles). Existing measured spent_usd per goal is preserved by Antory.',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path' },
         goals: { type: 'array', items: { type: 'object' }, description: 'list of goals ({ id, title, status?, budget_usd?, notes? })' },
@@ -1665,13 +1673,13 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         principles: { type: 'array', items: { type: 'string' }, description: 'guiding engineering principles' },
       }, ['cwd']) },
     { name: 'lightcode.metrics', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeMetrics(a, { roots }),
-      description: 'Read outcome metrics of finished LightCode jobs (pass rate, cost, duration, fix rounds, risk breakdown).',
+      description: 'Read outcome metrics of finished Antory jobs (pass rate, cost, duration, fix rounds, risk breakdown).',
       input_schema: schema({
         cwd: { type: 'string', description: 'project folder path (optional)' },
         since: { type: 'string', description: 'ISO timestamp to filter from (optional)' },
       }) },
     { name: 'lightcode.events', group: ToolGroup.PROC, read_only: true, handler: (a) => lightcodeEvents(a, { roots }),
-      description: 'Read durable job events emitted by LightCode (job.finished, job.attention) since the last ack or from a sequence number, and optionally acknowledge processed events.',
+      description: 'Read durable job events emitted by Antory (job.finished, job.attention) since the last ack or from a sequence number, and optionally acknowledge processed events.',
       input_schema: schema({
         from: { type: 'number', description: 'start sequence number (optional; default acked + 1)' },
         limit: { type: 'number', description: 'max events to return (default 50, max 200)' },
@@ -1680,9 +1688,9 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         only_ack: { type: 'boolean', description: 'only acknowledge ack_seq without fetching new events' },
       }) },
     { name: 'lightcode.answer', group: ToolGroup.PROC, handler: (a, c) => lightcodeAnswer(a, c),
-      description: 'Answer open clarification question(s) from a paused LightCode session (POST /sessions/:id/answer) and continue the same session under its saved contract and deliverables.',
+      description: 'Answer open clarification question(s) from a paused Antory session (POST /sessions/:id/answer) and continue the same session under its saved contract and deliverables.',
       input_schema: schema({
-        session_id: { type: 'string', description: 'LightCode session_id that stopped with needs_clarification' },
+        session_id: { type: 'string', description: 'Antory session_id that stopped with needs_clarification' },
         answer: { type: 'string', description: 'plain answer text (use this or answers[])' },
         answers: { type: 'array', items: { type: 'object', properties: { question: { type: 'string' }, answer: { type: 'string' } } }, description: 'structured list of { question?, answer }' },
         on_question: { type: 'string', enum: ['assume', 'stop'], description: 'what to do if the agent asks again' },
@@ -1690,10 +1698,10 @@ export function buildLightcodeTools({ onInstalled, roots } = {}) {
         max_fix_rounds: { type: 'number', description: 'optional internal fix rounds (0-3)' },
       }, ['session_id']) },
     { name: 'lightcode.preview', group: ToolGroup.PROC, handler: (a, c) => lightcodePreview(a, c),
-      description: 'Start, list, capture (screenshot + console errors + failed requests), smoke-test, or stop a live dev-server preview for a LightCode session in its own worktree.',
+      description: 'Start, list, capture (screenshot + console errors + failed requests), smoke-test, or stop a live dev-server preview for a Antory session in its own worktree.',
       input_schema: schema({
         action: { type: 'string', enum: ['list', 'start', 'capture', 'smoke', 'stop'], description: 'preview operation (default list)' },
-        session_id: { type: 'string', description: 'LightCode session_id (required for start, optional filter for list)' },
+        session_id: { type: 'string', description: 'Antory session_id (required for start, optional filter for list)' },
         preview_id: { type: 'string', description: 'preview id returned by start/list (required for capture, smoke, stop)' },
         command: { type: 'string', description: 'dev-server command (for start; optional if .lcagent/preview.json exists)' },
         wait_for: { type: 'string', description: 'ready regex/text to wait for (for start)' },

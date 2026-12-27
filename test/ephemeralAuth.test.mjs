@@ -110,7 +110,7 @@ test('localLlmMembers: SIGN_IN_PROBES.gemini kiểm tra tệp oauth_creds.json t
 test('localLlm LIGHTCODE_LLM: gọi /connector/v1/complete cục bộ, chuyển tiếp images, bắt LOCAL_LLM_QUOTA và LOCAL_LLM_INVALID_JSON', async () => {
   const fakeLc = {
     id: 'lightcode',
-    label: 'LightCode',
+    label: 'Antory',
     kind: 'http',
     dynamic: true,
     find: () => ({ bin: 'http://127.0.0.1:4190', version: '2.4.0', connector: { port: 4190, key: 'k_local' } }),

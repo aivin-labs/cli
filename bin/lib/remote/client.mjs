@@ -902,8 +902,8 @@ export async function startRemoteClient(options = {}) {
     onEvent: (ev) => {
       if (socket.connected) socket.emit(DeviceEvent.LIGHTCODE_EVENT, ev);
       if (ev?.type === 'job.attention' && !isPaused()) {
-        const title = `LightCode · ${String(ev.title || 'Needs attention').slice(0, 80)}`;
-        const body = String(ev.data?.summary || ev.data?.kind || 'A LightCode job needs your input').slice(0, 200);
+        const title = `Antory · ${String(ev.title || 'Needs attention').slice(0, 80)}`;
+        const body = String(ev.data?.summary || ev.data?.kind || 'A Antory job needs your input').slice(0, 200);
         showOSNotification(title, body);
       }
     },

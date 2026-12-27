@@ -10,10 +10,10 @@ function failureText(error, serverUrl) {
   if (status === 401 || (status === 403 && !licenseLimit)) {
     return `Đăng nhập tại ${serverUrl} không còn hiệu lực hoặc không đủ quyền (HTTP ${status}). Chạy \`aivin login ${serverUrl}\`.`;
   }
-  if (status === 404) return `Máy chủ ${serverUrl} chưa hỗ trợ agent LightCode cá nhân (HTTP 404).`;
-  if (status === 503) return `Máy chủ ${serverUrl} chưa bật agent LightCode cá nhân (HTTP 503).`;
+  if (status === 404) return `Máy chủ ${serverUrl} chưa hỗ trợ agent Antory cá nhân (HTTP 404).`;
+  if (status === 503) return `Máy chủ ${serverUrl} chưa bật agent Antory cá nhân (HTTP 503).`;
   const reason = error.response?.data?.message || error.response?.data?.i18n || error.message || error.code || 'Unknown error';
-  return `Không tạo / kiểm tra được agent LightCode từ ${serverUrl}: ${reason}`;
+  return `Không tạo / kiểm tra được agent Antory từ ${serverUrl}: ${reason}`;
 }
 
 /**
@@ -30,7 +30,7 @@ export async function ensureLightcodeAgent({ serverUrl, apiKey, timeoutMs = ENSU
     throw new Error(failureText(error, serverUrl), { cause: error });
   }
   const body = res.data?.data ?? res.data;
-  if (typeof body?.agent_id !== 'string' || !body.agent_id) throw new Error(`Máy chủ ${serverUrl} không trả agent LightCode.`);
+  if (typeof body?.agent_id !== 'string' || !body.agent_id) throw new Error(`Máy chủ ${serverUrl} không trả agent Antory.`);
   return { agent_id: body.agent_id, name: String(body.name ?? ''), created: body.created === true };
 }
 

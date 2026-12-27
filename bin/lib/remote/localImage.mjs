@@ -14,7 +14,7 @@ export function buildLocalImageTool({ connector, resolve, display, undoOf, Devic
 
   async function handler(args, ctx, env) {
     const conn = connector();
-    if (!conn?.port || !conn?.key) throw failed('LightCode is not running on this computer', DeviceErrorCode.NOT_FOUND);
+    if (!conn?.port || !conn?.key) throw failed('Antory is not running on this computer', DeviceErrorCode.NOT_FOUND);
     if (!args.prompt || !args.destinationPath) throw failed('prompt and destinationPath are required', DeviceErrorCode.INVALID_ARGS);
     const source = args.sourcePath ? resolve(env, args.sourcePath) : null;
     const wanted = resolve(env, args.destinationPath);
@@ -26,9 +26,9 @@ export function buildLocalImageTool({ connector, resolve, display, undoOf, Devic
       signal: ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit,
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok || !body?.ok || !body.path) throw failed(body?.error || `LightCode answered ${res.status}${body?.code ? ` (${body.code})` : ''}`);
+    if (!res.ok || !body?.ok || !body.path) throw failed(body?.error || `Antory answered ${res.status}${body?.code ? ` (${body.code})` : ''}`);
     // Chỉ nhận tệp nằm đúng thư mục đã xin.
-    if (path.dirname(path.resolve(body.path)) !== path.dirname(wanted)) throw failed('LightCode saved the picture somewhere unexpected');
+    if (path.dirname(path.resolve(body.path)) !== path.dirname(wanted)) throw failed('Antory saved the picture somewhere unexpected');
     const undo = undoOf(args, env, 'write');
     undo?.created(path.resolve(body.path));
     undo?.commit();
@@ -38,7 +38,7 @@ export function buildLocalImageTool({ connector, resolve, display, undoOf, Devic
   return {
     name: 'llm.image', group: ToolGroup.FS_WRITE, internal: true, handler,
     lockKeys: (a, e) => [resolve(e, a.destinationPath || '')],
-    description: "BE-only: edit or create a picture with the person's own ChatGPT / Gemini web account through LightCode. Never overwrites.",
+    description: "BE-only: edit or create a picture with the person's own ChatGPT / Gemini web account through Antory. Never overwrites.",
     input_schema: schema({ prompt: str('what to make or change'), sourcePath: str('picture to edit'), destinationPath: str('new file'), timeout_ms: num('max 600000') }, ['prompt', 'destinationPath']),
   };
 }
@@ -52,7 +52,7 @@ export function buildLocalPictureTool({ connector, DeviceToolError, schema, str,
 
   async function handler(args, ctx) {
     const conn = connector();
-    if (!conn?.port || !conn?.key) throw failed('LightCode is not running on this computer', DeviceErrorCode.NOT_FOUND);
+    if (!conn?.port || !conn?.key) throw failed('Antory is not running on this computer', DeviceErrorCode.NOT_FOUND);
     if (!args.prompt) throw failed('prompt is required', DeviceErrorCode.INVALID_ARGS);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-picture-'));
     try {
@@ -64,8 +64,8 @@ export function buildLocalPictureTool({ connector, DeviceToolError, schema, str,
         signal: ctx.signal ? AbortSignal.any([ctx.signal, limit]) : limit,
       });
       const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.ok || !body.path) throw failed(body?.error || `LightCode answered ${res.status}${body?.code ? ` (${body.code})` : ''}`);
-      if (path.dirname(path.resolve(body.path)) !== path.resolve(dir)) throw failed('LightCode saved the picture somewhere unexpected');
+      if (!res.ok || !body?.ok || !body.path) throw failed(body?.error || `Antory answered ${res.status}${body?.code ? ` (${body.code})` : ''}`);
+      if (path.dirname(path.resolve(body.path)) !== path.resolve(dir)) throw failed('Antory saved the picture somewhere unexpected');
       return { data: fs.readFileSync(body.path).toString('base64'), mime_type: body.mime_type, provider: body.provider, model: body.model };
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -74,7 +74,7 @@ export function buildLocalPictureTool({ connector, DeviceToolError, schema, str,
 
   return {
     name: 'llm.picture', group: ToolGroup.PROC, read_only: true, internal: true, handler,
-    description: "BE-only: create a picture with the person's own ChatGPT / Gemini web account through LightCode and return its bytes. Nothing is kept on this computer.",
+    description: "BE-only: create a picture with the person's own ChatGPT / Gemini web account through Antory and return its bytes. Nothing is kept on this computer.",
     input_schema: schema({ prompt: str('what to make'), aspect_ratio: str('like 16:9'), provider: str('chatgpt-web or gemini-web'), timeout_ms: num('max 600000') }, ['prompt']),
   };
 }

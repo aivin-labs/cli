@@ -57,14 +57,14 @@ test('suggestDestinations gọi POST /fileshare/suggest-destination với metada
     ]) {
       const result = await suggestDestinations(filePath, {
         topic: 'Kế hoạch kinh doanh toàn cầu',
-        projectName: 'LightCode',
+        projectName: 'Antory',
         serverUrl: `http://127.0.0.1:${port}`,
         auth: { headers: { 'x-api-key': 'test-key' } },
       });
       assert.equal(received.file_name, 'Ke-Hoach-Kinh-Doanh.docx');
       assert.equal(received.extension, 'docx');
       assert.equal(received.topic, 'Kế hoạch kinh doanh toàn cầu');
-      assert.equal(received.project_name, 'LightCode');
+      assert.equal(received.project_name, 'Antory');
       assert.equal(result.suggestions.length, 1);
       assert.equal(result.suggestions[0].folderId, 'fld_1');
     }
@@ -77,7 +77,7 @@ test('handoffCreateDoc gửi prompt + grounding + materials sang POST /fileshare
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aivin-handoff-'));
   const groundingFile = path.join(dir, 'facts.md');
   const matFile = path.join(dir, 'pricing.md');
-  fs.writeFileSync(groundingFile, 'LightCode gom 15+ AI agent trong 1 workspace.');
+  fs.writeFileSync(groundingFile, 'Antory gom 15+ AI agent trong 1 workspace.');
   fs.writeFileSync(matFile, 'Gói cá nhân $2.99, gói nhóm $15/user/tháng.');
 
   let received = null;
@@ -94,7 +94,7 @@ test('handoffCreateDoc gửi prompt + grounding + materials sang POST /fileshare
           file_id: 'file_handoff_99',
           workspace_id: 'ws_sales',
           folder_id: 'fld_plan',
-          name: 'Kế hoạch kinh doanh LightCode',
+          name: 'Kế hoạch kinh doanh Antory',
           extension: 'docx',
           status: 'generating',
         }));
@@ -108,8 +108,8 @@ test('handoffCreateDoc gửi prompt + grounding + materials sang POST /fileshare
   try {
     const port = server.address().port;
     const out = await handoffCreateDoc({
-      prompt: 'Soạn kế hoạch kinh doanh toàn cầu 3 năm cho LightCode',
-      name: 'Kế hoạch kinh doanh LightCode',
+      prompt: 'Soạn kế hoạch kinh doanh toàn cầu 3 năm cho Antory',
+      name: 'Kế hoạch kinh doanh Antory',
       extension: 'docx',
       workspace: 'ws_sales',
       folder: 'fld_plan',
@@ -123,7 +123,7 @@ test('handoffCreateDoc gửi prompt + grounding + materials sang POST /fileshare
     assert.equal(reqUrl, '/fileshare/ws_sales/handoff-create');
     assert.equal(received.folder_id, 'fld_plan');
     assert.equal(received.extension, 'docx');
-    assert.match(received.grounding, /LightCode gom 15\+/);
+    assert.match(received.grounding, /Antory gom 15\+/);
     assert.equal(received.materials.length, 1);
     assert.equal(received.materials[0].name, 'pricing.md');
     assert.equal(out.url, 'https://app.aivin.vn/drive?open_file=file_handoff_99&workspace_id=ws_sales');

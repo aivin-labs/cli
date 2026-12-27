@@ -30,7 +30,7 @@ test('Cloud Computer: run_as chỉ gồm uid/gid/home của vùng, không lấy 
   assert.deepEqual(seen[0].body, { provider: 'claude', recipient_key: { key_id: 'a' }, run_as: { uid: 10001, gid: 10000, home: '/home/u1' } });
 });
 
-test('Cloud Computer: thiếu daemon LightCode → not_running; run_as hỏng → run_as_required', async () => {
+test('Cloud Computer: thiếu daemon Antory → not_running; run_as hỏng → run_as_required', async () => {
   assert.equal((await lightcodeAccountSync({ op: 'list' }, memberEnv, { headless: () => null })).reason, 'not_running');
   assert.equal((await lightcodeAccountSync({ op: 'list' }, { runAs: { uid: 0, gid: 0, home: '/root' } }, { connector })).reason, 'run_as_required');
 });

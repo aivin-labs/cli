@@ -37,7 +37,7 @@ async function postedBody(job, info = INFO) {
   return body;
 }
 
-test('tham số job: orchestrate + rationale (chỉ 4 trường LightCode nhận); không bật thì không có trường nào', () => {
+test('tham số job: orchestrate + rationale (chỉ 4 trường Antory nhận); không bật thì không có trường nào', () => {
   const on = jobOf(LIGHTCODE_ADAPTER.args({ mode: 'manual', orchestrate: true, rationale: { insight: 'Đơn hàng lệch ngày', extra: 'bỏ', measure_by: ' 2026-12-01 ' } }));
   assert.equal(on.orchestrate, true);
   assert.deepEqual(on.rationale, { insight: 'Đơn hàng lệch ngày', measure_by: '2026-12-01' });
@@ -48,7 +48,7 @@ test('tham số job: orchestrate + rationale (chỉ 4 trường LightCode nhận
   }
 });
 
-test('POST /connector/v1/jobs mang orchestrate / rationale / verify; LightCode giao thức 1 thì không gửi', async () => {
+test('POST /connector/v1/jobs mang orchestrate / rationale / verify; Antory giao thức 1 thì không gửi', async () => {
   const job = { mode: 'manual', orchestrate: true, rationale: { insight: 'x' }, verify: ['npm test'] };
   const body = await postedBody(job);
   assert.equal(body.orchestrate, true);
@@ -106,7 +106,7 @@ function fakeLightcode() {
   return { calls, runner };
 }
 
-test('agent.run thường: orchestrate tới LightCode; agent.status trả thread_id phiên Master', async () => {
+test('agent.run thường: orchestrate tới Antory; agent.status trả thread_id phiên Master', async () => {
   const cwd = tmp('lc-master-cwd-');
   const { calls, runner } = fakeLightcode();
   const pending = runner.run({ prompt: 'làm đi', cwd, agent: 'lightcode', orchestrate: true, rationale: { insight: 'x' }, wait_ms: 20_000 }, {}, { roots: [cwd] });
@@ -156,7 +156,7 @@ test('job có hợp đồng + orchestrate: gửi verify + lý do; lượt nhắc
   assert.equal(res.report_repaired, true);
 });
 
-test('lightcodeAnnounceState: khai features của LightCode đang chạy; tắt / bản cũ → không có features', async () => {
+test('lightcodeAnnounceState: khai features của Antory đang chạy; tắt / bản cũ → không có features', async () => {
   const file = path.join(tmp('lc-conn-'), 'connector.json');
   fs.writeFileSync(file, JSON.stringify(INFO));
   const ask = (body, extra = {}) => lightcodeAnnounceState({
